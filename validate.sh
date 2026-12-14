@@ -174,7 +174,8 @@ in_use=$(aws elbv2 describe-listener-certificates \
   --listener-arn "${listener_arn}" \
   --query "Certificates[?IsDefault].CertificateArn | [0]" --output text)
 if [[ "${in_use}" == "${cert_arn}" ]]; then
-  detail="ACM certificate ${cert_arn##*/}"
+  id=${cert_arn##*/}
+  detail="ACM certificate ${id%%-*}..."
   ok=yes
 elif [[ "${in_use}" == "${self_arn}" ]]; then
   detail="still the self-signed certificate (step 3)"
@@ -225,7 +226,7 @@ if [[ -n "${pem}" ]]; then
   if [[ "${issuer}" == "${subject}" ]]; then
     detail="self-signed (step 3)"
   else
-    detail="CN=${subject}, by ${issuer}"
+    detail="${issuer}"
     [[ "${subject}" == "${fqdn}" && "${issuer}" == Amazon* ]] && ok=yes
   fi
 else

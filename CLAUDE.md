@@ -67,7 +67,7 @@ aws-alb-acm/
 - `terraform output -raw` with no state exits 0 with empty stdout; scripts test for empty values instead of relying on `set -e`.
 - The ALB's redirect Location includes `:443` (`https://<fqdn>:443/`); validate.sh accepts both forms.
 - Pick one mode per deployment; destroy before switching AUTO_VALIDATE.
-- Not yet run end to end: the manual steps 1-3 (after-state validate.sh) and the AUTO_VALIDATE path (plan only: 32 resources).
+- Manual path verified end to end 2026-12-14: steps 1-3 done in the consoles, validate.sh 7/7 (cert valid 198 days, intermediate Amazon RSA 2048 S19). The AUTO_VALIDATE path is still plan-only (32 resources).
 
 ## House rules
 

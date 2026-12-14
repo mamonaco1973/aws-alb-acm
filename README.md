@@ -54,7 +54,8 @@ Regenerate the diagrams with `python make_diagram.py`.
   value, which usually takes a few minutes, the status changes from
   `PENDING_VALIDATION` to `ISSUED`.
 * **The same record keeps auto-renewal working. Leave it in place.** ACM
-  certificates expire, and ACM starts renewing them well before that. It
+  certificates expire: the one in this lab, issued in December 2026, was
+  valid for 198 days. ACM starts renewing well before that. It
   validates again through the **same** CNAME, with no action from
   you, as long as the record is still there and the certificate is in use.
   Delete the record and the renewal stalls. You then get an email from AWS
@@ -115,8 +116,8 @@ Step 2  Validate the ACM certificate
 
 Step 3  Put the ACM certificate on the HTTPS listener
         EC2 > Load balancers > alb-acm > Listeners and rules
-        > HTTPS:443 > Edit listener > Default SSL/TLS certificate
-        > From ACM > alb-acm.mikes-cloud-solutions.com
+        > select HTTPS:443 > Manage listener > Edit listener
+        > Default SSL/TLS server certificate > From ACM > alb-acm.mikes-cloud-solutions.com
           certificate ID ca3486b6-6ad2-4ff5-9438-4a1430f06f2e
         Save, then reload the page: padlock, issued by Amazon.
 
@@ -206,7 +207,7 @@ is; `AUTO_VALIDATE=1` does the same thing from Terraform.
 ### Step 3: put the ACM certificate on the listener
 
 **EC2 console** → **Load Balancers** → `alb-acm` → **Listeners and rules**
-→ **HTTPS:443** → **Manage listener** → **Edit listener**. Under **Default
+→ select **HTTPS:443** → **Manage listener** → **Edit listener**. Under **Default
 SSL/TLS server certificate**:
 
 * **Certificate source:** From ACM
@@ -215,9 +216,9 @@ SSL/TLS server certificate**:
   the ID tells them apart.
 
 **Save changes**, then reload the page. The warning is gone. The padlock's
-certificate details now say it was issued by **Amazon** (an `Amazon RSA
-2048 M0x` intermediate) and chains to **Amazon Root CA 1**, which browsers
-trust.
+certificate details now say it was issued by **Amazon**, through an
+intermediate such as `Amazon RSA 2048 S19` (the one in this lab's run),
+and chains to an Amazon root that browsers trust.
 
 The same change from the CLI:
 
@@ -305,9 +306,32 @@ AUTO_VALIDATE=1 ./apply.sh    # Terraform does the steps too
 ./validate.sh
 ```
 
-After all three steps, all seven checks pass and it ends with
-`NOTE: All checks passed.` (Example output will be added after the first
-recorded run through the steps.)
+After all three steps:
+
+```
+============================================================
+ALB + ACM DNS Validation Lab - Validation Output
+============================================================
+
+NOTE: Site:         https://alb-acm.mikes-cloud-solutions.com/
+NOTE: ALB:          https://alb-acm-1405668205.us-east-1.elb.amazonaws.com/
+NOTE: Certificate:  02beda07-82e8-4adc-8627-bd224d373a24
+NOTE: Expires:      2027-06-30T13:46:28-04:00
+NOTE: Renewal:      ELIGIBLE
+
+#  Check               Result                                             Status
+-- ------------------  -------------------------------------------------  ------
+1  Site record         CNAME -> ALB                                       PASS
+2  Validation CNAME    matches what ACM expects                           PASS
+3  ACM status          ISSUED                                             PASS
+4  Listener cert       ACM certificate 02beda07...                        PASS
+5  HTTPS               200, backend page, certificate trusted             PASS
+6  Certificate issuer  Amazon RSA 2048 S19                                PASS
+7  HTTP redirect       301 to https://alb-acm...                          PASS
+
+NOTE: All checks passed. https://alb-acm.mikes-cloud-solutions.com/ is live with a
+NOTE: certificate from ACM, which renews it through the same CNAME.
+```
 
 | # | Check | What it proves | Step |
 |---|---|---|---|

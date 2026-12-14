@@ -82,8 +82,8 @@ EOF
 
 Step 3  Put the ACM certificate on the HTTPS listener
         EC2 > Load balancers > alb-acm > Listeners and rules
-        > HTTPS:443 > Edit listener > Default SSL/TLS certificate
-        > From ACM > ${fqdn}
+        > select HTTPS:443 > Manage listener > Edit listener
+        > Default SSL/TLS server certificate > From ACM > ${fqdn}
           certificate ID ${cert_arn##*/}
         Save, then reload the page: padlock, issued by Amazon.
 EOF
