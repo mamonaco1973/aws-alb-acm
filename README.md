@@ -239,8 +239,10 @@ SSL/TLS server certificate**:
 
 **Save changes**, then reload the page. The warning is gone. The padlock's
 certificate details now say it was issued by **Amazon**, through an
-intermediate such as `Amazon RSA 2048 S19` (the one in this lab's run),
-and chains to an Amazon root that browsers trust.
+`Amazon RSA 2048` intermediate, and chain to an Amazon root that browsers
+trust. ACM rotates its intermediates, so the letter and number after
+`2048` change from one certificate to the next; `validate.sh` only checks
+that the issuer is Amazon.
 
 The same change from the CLI:
 
@@ -328,9 +330,33 @@ AUTO_VALIDATE=1 ./apply.sh    # Terraform does the steps too
 ./validate.sh
 ```
 
-After all three steps, all eight checks pass and it ends with
-`NOTE: All checks passed.` (The full output will be added after the next
-run through the steps.)
+After all three steps:
+
+```
+============================================================
+ALB + ACM DNS Validation Lab - Validation Output
+============================================================
+
+NOTE: Site:         https://alb-acm.mikes-cloud-solutions.com/
+NOTE: ALB:          https://alb-acm-856271174.us-east-1.elb.amazonaws.com/
+NOTE: Certificate:  6b8dce01-1ebe-42b5-9c8c-53ae163f8f7b
+NOTE: Expires:      2027-06-30T14:25:20-04:00
+NOTE: Renewal:      ELIGIBLE
+
+#  Check               Result                                             Status
+-- ------------------  -------------------------------------------------  ------
+1  Site record         CNAME -> ALB                                       PASS
+2  Validation CNAME    matches what ACM expects                           PASS
+3  ACM status          ISSUED                                             PASS
+4  Listener cert       ACM certificate 6b8dce01...                        PASS
+5  HTTPS               200, backend page, certificate trusted             PASS
+6  Backend hop         TLSv1.3, self-signed backend certificate           PASS
+7  Certificate issuer  Amazon RSA 2048 S24                                PASS
+8  HTTP redirect       301 to https://alb-acm...                          PASS
+
+NOTE: All checks passed. https://alb-acm.mikes-cloud-solutions.com/ is live with a
+NOTE: certificate from ACM, which renews it through the same CNAME.
+```
 
 | # | Check | What it proves | Step |
 |---|---|---|---|
@@ -448,6 +474,9 @@ them. Route 53 charges $0.50 a month for the hosted zone you already have.
 * **`terraform output -raw` exits 0 with nothing on stdout when there is no
   state**, so `set -e` doesn't catch an undeployed lab. The scripts check
   for empty values instead.
+* **Validation took about 4½ minutes** from adding the CNAME to `ISSUED`.
+* **ACM rotates its intermediates.** Two certificates for the same name on
+  the same day came from `Amazon RSA 2048 S19` and `Amazon RSA 2048 S24`.
 * **Timings** in us-east-1: the apply is about 3 minutes of Terraform
   (ALB 2m22s, NAT gateway 1m34s, in parallel) and about 4¾ minutes for
   the whole of `apply.sh`, including the health check. `destroy.sh` takes
