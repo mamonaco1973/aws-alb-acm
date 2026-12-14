@@ -72,7 +72,7 @@ aws-alb-acm/
 - The target group is HTTPS:443; the ALB does not validate target certs, so the backend's openssl self-signed cert (10 years, CN alb-acm-backend) needs no trust setup. The page's two hops: X-Forwarded-Proto (front) and $ssl_protocol (back).
 - The ALB's redirect Location includes `:443` (`https://<fqdn>:443/`); validate.sh accepts both forms.
 - Pick one mode per deployment; destroy before switching AUTO_VALIDATE.
-- Manual path verified end to end 2026-12-14 with the HTTPS backend: steps 1-3 done in the consoles, validate.sh 8/8 (cert valid 198 days, ISSUED ~4.5 min after the CNAME). ACM rotates intermediates (S19, S24, S20 the same day): never name one; check 7 matches `Amazon*`. The AUTO_VALIDATE path is still plan-only (32 resources).
+- Manual path verified end to end 2026-12-14 with the HTTPS backend: steps 1-3 done in the consoles, validate.sh 8/8 (cert valid 198 days, ISSUED ~4.5 min after the CNAME). ACM rotates intermediates (S19, S24, S20, S18 the same day): never name one; check 7 matches `Amazon*`. The AUTO_VALIDATE path is still plan-only (32 resources).
 
 ## House rules
 
