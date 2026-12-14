@@ -2,14 +2,14 @@
 # APPLICATION LOAD BALANCER
 # ==============================================================================
 #
-#   HTTPS:443  ACM certificate, TLS ends here  ->  HTTP:80 backend
-#              (created last, once the certificate is ISSUED)
+#   HTTPS:443  certificate, TLS ends here  ->  HTTP:80 backend
+#              (self-signed at first; you swap in the ACM certificate)
 #   HTTP:80    301 to https://, same host, path and query
 #
-# The ALB presents the ACM certificate to browsers. ACM keeps the private
-# key: it never leaves AWS, and nothing here (or on the backend) ever sees
-# it. That is also why an ACM public certificate cannot be installed on an
-# EC2 instance directly.
+# Once swapped, the ALB presents the ACM certificate to browsers. ACM keeps
+# its private key: it never leaves AWS, and nothing here (or on the
+# backend) ever sees it. That is also why an ACM public certificate cannot
+# be installed on an EC2 instance directly.
 # ==============================================================================
 
 resource "aws_lb" "alb" {
@@ -49,10 +49,18 @@ resource "aws_lb_target_group_attachment" "web" {
 # ------------------------------------------------------------------------------
 # HTTPS listener
 # ------------------------------------------------------------------------------
-# The certificate ARN comes from the validation resource, not from the
-# certificate itself: that is what makes Terraform wait for ISSUED before
-# creating this listener. TLS13-1-2-2021-06 is the policy AWS recommends
-# for new listeners: TLS 1.3 and 1.2 with modern ciphers only.
+# Starts on the self-signed certificate. Manual step 3 swaps it for the ACM
+# certificate in the console, and ignore_changes keeps a later apply from
+# swapping it back. With auto_validate the ACM certificate goes on from
+# the start, once it is ISSUED.
+#
+# depends_on the requested certificate even though, in manual mode, nothing
+# here refers to it: after the swap the listener uses it, and ACM refuses
+# to delete a certificate that is in use, so destroy has to remove the
+# listener first.
+#
+# TLS13-1-2-2021-06 is the policy AWS recommends for new listeners: TLS 1.3
+# and 1.2 with modern ciphers only.
 # ------------------------------------------------------------------------------
 
 resource "aws_lb_listener" "https" {
@@ -60,12 +68,21 @@ resource "aws_lb_listener" "https" {
   port              = 443
   protocol          = "HTTPS"
   ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06"
-  certificate_arn   = aws_acm_certificate_validation.lab.certificate_arn
+  certificate_arn = (var.auto_validate
+    ? aws_acm_certificate_validation.lab[0].certificate_arn
+    : aws_acm_certificate.self_signed.arn
+  )
 
   default_action {
     type             = "forward"
     target_group_arn = aws_lb_target_group.web.arn
   }
+
+  lifecycle {
+    ignore_changes = [certificate_arn]
+  }
+
+  depends_on = [aws_acm_certificate.lab]
 }
 
 # ------------------------------------------------------------------------------
@@ -92,13 +109,17 @@ resource "aws_lb_listener" "http" {
 }
 
 # ------------------------------------------------------------------------------
-# The name browsers use
+# The name browsers use (AUTO_VALIDATE=1 only)
 # ------------------------------------------------------------------------------
-# An alias A record, not a CNAME: Route 53 answers with the ALB's current
-# addresses directly, and alias queries to AWS resources are free.
+# By default this is manual step 1. Terraform's version is an alias A
+# record: Route 53 answers with the ALB's current addresses directly, and
+# alias queries to AWS resources are free. A CNAME to the ALB's DNS name,
+# as you might add by hand, works the same for a host name like this one.
 # ------------------------------------------------------------------------------
 
 resource "aws_route53_record" "alb" {
+  count = var.auto_validate ? 1 : 0
+
   zone_id = data.aws_route53_zone.zone.zone_id
   name    = local.fqdn
   type    = "A"

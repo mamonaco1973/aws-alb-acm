@@ -1,19 +1,27 @@
 #!/bin/bash
 # ==============================================================================
-# validate.sh — check the certificate, its DNS record and the HTTPS site
+# validate.sh — check the manual steps and the HTTPS site end to end
 #
-#   1  ACM status          the certificate is ISSUED
-#   2  Validation CNAME    the zone's name server returns the value ACM
-#                          expects (it must stay there for renewals)
-#   3  HTTPS               https://<fqdn>/ returns the backend page, with
-#                          the certificate checked by curl (no -k)
-#   4  Certificate issuer  the ALB presents an Amazon-issued certificate
-#                          for <fqdn>
-#   5  HTTP redirect       http://<fqdn>/ answers 301 to https://
+#   1  Site record         <fqdn> points at the ALB              (step 1)
+#   2  Validation CNAME    the zone's name server returns the
+#                          value ACM expects; it must stay there
+#                          for renewals                          (step 2)
+#   3  ACM status          the certificate is ISSUED             (step 2)
+#   4  Listener cert       :443 uses the ACM certificate, not
+#                          the self-signed one                   (step 3)
+#   5  HTTPS               https://<fqdn>/ returns the backend
+#                          page, certificate checked by curl
+#                          (no -k)
+#   6  Certificate issuer  the ALB presents an Amazon-issued
+#                          certificate for <fqdn>
+#   7  HTTP redirect       http://<fqdn>/ answers 301 to https://
 #
-# Tests 3-5 connect to the ALB's own AWS name while using <fqdn> for SNI,
-# Host and certificate checks, so a fresh alias record that has not
-# reached the local resolver yet cannot fail them.
+# Run it after the manual steps; a failure names the step to look at.
+#
+# DNS checks ask the zone's own name server, not the local resolver, which
+# may still hold a cached "no such name" from before a record existed.
+# Checks 5-7 connect to the ALB's AWS name while using <fqdn> for SNI,
+# Host and the certificate check, for the same reason.
 # ==============================================================================
 
 set -euo pipefail
@@ -23,42 +31,48 @@ cd "$(dirname "$0")"
 export AWS_DEFAULT_REGION="us-east-1"
 export AWS_REGION="us-east-1"
 
-fqdn=$(terraform -chdir=01-alb output -raw fqdn 2>/dev/null || true)
-cert_arn=$(terraform -chdir=01-alb output -raw certificate_arn 2>/dev/null || true)
-zone_id=$(terraform -chdir=01-alb output -raw zone_id 2>/dev/null || true)
-rr_name=$(terraform -chdir=01-alb output -raw validation_record_name 2>/dev/null || true)
-rr_value=$(terraform -chdir=01-alb output -raw validation_record_value 2>/dev/null || true)
-alb_dns=$(terraform -chdir=01-alb output -raw alb_dns_name 2>/dev/null || true)
-listener=$(terraform -chdir=01-alb output -raw https_listener_arn 2>/dev/null || true)
-
+# ------------------------------------------------------------------------------
+# Lab values
+# ------------------------------------------------------------------------------
 # With no state, terraform output warns and still exits 0 with nothing on
-# stdout, so set -e cannot catch a phase that has not been built yet.
-if [[ -z "${cert_arn}" || -z "${alb_dns}" ]]; then
-  echo "ERROR: 01-alb is not deployed. Run ./apply.sh first."
-  exit 1
-fi
-if [[ -z "${listener}" ]]; then
-  echo "ERROR: The :443 listener is not deployed yet. Terraform adds it"
-  echo "       once the certificate is ISSUED."
+# stdout, so set -e cannot catch a lab that has not been built.
+# ------------------------------------------------------------------------------
+
+out() {
+  terraform -chdir=01-alb output -raw "$1" 2>/dev/null || true
+}
+
+fqdn=$(out fqdn)
+cert_arn=$(out certificate_arn)
+self_arn=$(out self_signed_certificate_arn)
+zone_id=$(out zone_id)
+rr_name=$(out validation_record_name)
+rr_value=$(out validation_record_value)
+alb_dns=$(out alb_dns_name)
+listener_arn=$(out https_listener_arn)
+
+if [[ -z "${cert_arn}" || -z "${alb_dns}" || -z "${listener_arn}" ]]; then
+  echo "ERROR: The lab is not deployed. Run ./apply.sh first."
   exit 1
 fi
 
 cert=$(aws acm describe-certificate --certificate-arn "${cert_arn}" \
   --output json | jq '.Certificate')
+ns=$(aws route53 get-hosted-zone --id "${zone_id}" \
+  --query "DelegationSet.NameServers[0]" --output text)
 
 echo ""
 echo "============================================================"
 echo "ALB + ACM DNS Validation Lab - Validation Output"
 echo "============================================================"
 echo ""
-printf "NOTE: %-14s %s\n" "Site:" "https://${fqdn}/"
-printf "NOTE: %-14s %s\n" "ALB:" "${alb_dns}"
-printf "NOTE: %-14s %s\n" "Certificate:" "${cert_arn##*/}"
-printf "NOTE: %-14s %s\n" "Expires:" "$(jq -r '.NotAfter' <<<"${cert}")"
-printf "NOTE: %-14s %s\n" "Renewal:" \
-  "$(jq -r '.RenewalEligibility' <<<"${cert}") (managed by ACM)"
-printf "NOTE: %-14s %s\n" "In use by:" \
-  "$(jq -r '.InUseBy | length' <<<"${cert}") resource(s)"
+printf "NOTE: %-13s %s\n" "Site:" "https://${fqdn}/"
+printf "NOTE: %-13s %s\n" "ALB:" "${alb_dns}"
+printf "NOTE: %-13s %s\n" "Certificate:" "${cert_arn##*/}"
+printf "NOTE: %-13s %s\n" "Expires:" \
+  "$(jq -r '.NotAfter // "not issued yet"' <<<"${cert}")"
+printf "NOTE: %-13s %s\n" "Renewal:" \
+  "$(jq -r '.RenewalEligibility' <<<"${cert}")"
 echo ""
 
 failed=0
@@ -69,48 +83,98 @@ result() {
     status=FAIL
     failed=$((failed + 1))
   fi
-  printf "%-3s %-20s %-46s %s\n" "${num}" "${name}" "${detail}" "${status}"
+  printf "%-2s %-19s %-50s %s\n" "${num}" "${name}" "${detail:0:50}" "${status}"
 }
 
-printf "%-3s %-20s %-46s %s\n" "#" "Check" "Result" "Status"
-printf "%-3s %-20s %-46s %s\n" "--" "-------------------" \
-  "---------------------------------------------" "------"
+lower() {
+  tr '[:upper:]' '[:lower:]' <<<"${1%.}"
+}
+
+printf "%-2s %-19s %-50s %s\n" "#" "Check" "Result" "Status"
+printf "%-2s %-19s %-50s %s\n" "--" "------------------" \
+  "-------------------------------------------------" "------"
 
 # ------------------------------------------------------------------------------
-# 1 ACM status
+# 1 Site record
+# ------------------------------------------------------------------------------
+# Either kind of record counts: a CNAME to the ALB's DNS name (what the
+# README suggests for step 1), or an alias A record, which the name server
+# answers with the ALB's addresses.
 # ------------------------------------------------------------------------------
 
-status=$(jq -r '.Status' <<<"${cert}")
 ok=no
-[[ "${status}" == "ISSUED" ]] && ok=yes
-result 1 "ACM status" "${status}" "${ok}"
+site_cname=$(dig +short CNAME "${fqdn}" @"${ns}" | head -n 1 || true)
+if [[ -n "${site_cname}" ]]; then
+  if [[ "$(lower "${site_cname}")" == "$(lower "${alb_dns}")" ]]; then
+    detail="CNAME -> ALB"
+    ok=yes
+  else
+    detail="CNAME -> ${site_cname} (not the ALB)"
+  fi
+else
+  site_ips=$(dig +short A "${fqdn}" @"${ns}" | sort || true)
+  alb_ips=$(dig +short A "${alb_dns}" | sort || true)
+  if [[ -z "${site_ips}" ]]; then
+    detail="no record yet (step 1)"
+  elif [[ -n "$(comm -12 <(echo "${site_ips}") <(echo "${alb_ips}"))" ]]; then
+    detail="alias A -> ALB"
+    ok=yes
+  else
+    detail="A record, not the ALB's addresses"
+  fi
+fi
+result 1 "Site record" "${detail}" "${ok}"
 
 # ------------------------------------------------------------------------------
 # 2 Validation CNAME
 # ------------------------------------------------------------------------------
-# Asked of the zone's own name server, not the local resolver, which may
-# still hold a cached "no such name" from before the record existed.
-# ------------------------------------------------------------------------------
-
-ns=$(aws route53 get-hosted-zone --id "${zone_id}" \
-  --query "DelegationSet.NameServers[0]" --output text)
-got=$(dig +short CNAME "${rr_name}" @"${ns}" | head -n 1 || true)
-got_n=$(tr '[:upper:]' '[:lower:]' <<<"${got%.}")
-want_n=$(tr '[:upper:]' '[:lower:]' <<<"${rr_value%.}")
 
 ok=no
-if [[ -z "${got_n}" ]]; then
-  detail="not found"
-elif [[ "${got_n}" == "${want_n}" ]]; then
-  detail="${got_n:0:38}... matches"
+got=$(dig +short CNAME "${rr_name}" @"${ns}" | head -n 1 || true)
+if [[ -z "${got}" ]]; then
+  detail="not found (step 2)"
+elif [[ "$(lower "${got}")" == "$(lower "${rr_value}")" ]]; then
+  detail="matches what ACM expects"
   ok=yes
 else
-  detail="wrong value ${got_n:0:30}..."
+  detail="wrong value ${got}"
 fi
 result 2 "Validation CNAME" "${detail}" "${ok}"
 
 # ------------------------------------------------------------------------------
-# 3 HTTPS with a trusted certificate
+# 3 ACM status
+# ------------------------------------------------------------------------------
+
+status=$(jq -r '.Status' <<<"${cert}")
+ok=no
+detail=${status}
+if [[ "${status}" == "ISSUED" ]]; then
+  ok=yes
+elif [[ "${status}" == "PENDING_VALIDATION" ]]; then
+  detail="PENDING_VALIDATION (step 2)"
+fi
+result 3 "ACM status" "${detail}" "${ok}"
+
+# ------------------------------------------------------------------------------
+# 4 Listener certificate
+# ------------------------------------------------------------------------------
+
+ok=no
+in_use=$(aws elbv2 describe-listener-certificates \
+  --listener-arn "${listener_arn}" \
+  --query "Certificates[?IsDefault].CertificateArn | [0]" --output text)
+if [[ "${in_use}" == "${cert_arn}" ]]; then
+  detail="ACM certificate ${cert_arn##*/}"
+  ok=yes
+elif [[ "${in_use}" == "${self_arn}" ]]; then
+  detail="still the self-signed certificate (step 3)"
+else
+  detail="another certificate: ${in_use##*/}"
+fi
+result 4 "Listener cert" "${detail}" "${ok}"
+
+# ------------------------------------------------------------------------------
+# 5 HTTPS with a trusted certificate
 # ------------------------------------------------------------------------------
 # No -k: curl checks the chain against the system trust store and the name
 # against the certificate, exactly as a browser would.
@@ -127,13 +191,15 @@ if page=$(curl -sS --fail --max-time 15 \
   else
     detail="200, but not the backend page"
   fi
+elif grep -q "self-signed\|SSL certificate problem" <<<"${page}"; then
+  detail="certificate not trusted (self-signed)"
 else
-  detail=$(tail -n 1 <<<"${page}" | cut -c 1-46)
+  detail=$(tail -n 1 <<<"${page}")
 fi
-result 3 "HTTPS" "${detail}" "${ok}"
+result 5 "HTTPS" "${detail}" "${ok}"
 
 # ------------------------------------------------------------------------------
-# 4 Certificate issuer and name
+# 6 Certificate issuer and name
 # ------------------------------------------------------------------------------
 
 ok=no
@@ -145,15 +211,19 @@ if [[ -n "${pem}" ]]; then
     | sed -n 's/.*CN *= *\([^,]*\).*/\1/p')
   subject=$(openssl x509 -noout -subject <<<"${pem}" \
     | sed -n 's/.*CN *= *\([^,]*\).*/\1/p')
-  detail="CN=${subject}, by ${issuer}"
-  [[ "${subject}" == "${fqdn}" && "${issuer}" == Amazon* ]] && ok=yes
+  if [[ "${issuer}" == "${subject}" ]]; then
+    detail="self-signed (step 3)"
+  else
+    detail="CN=${subject}, by ${issuer}"
+    [[ "${subject}" == "${fqdn}" && "${issuer}" == Amazon* ]] && ok=yes
+  fi
 else
   detail="no certificate"
 fi
-result 4 "Certificate issuer" "${detail:0:46}" "${ok}"
+result 6 "Certificate issuer" "${detail}" "${ok}"
 
 # ------------------------------------------------------------------------------
-# 5 HTTP redirect
+# 7 HTTP redirect
 # ------------------------------------------------------------------------------
 # The ALB keeps the port it was told to use, so the Location header may
 # read https://<fqdn>:443/; both forms go to the same place.
@@ -168,15 +238,14 @@ if [[ "${code}" == "301" && ( "${location}" == "https://${fqdn}/" \
       || "${location}" == "https://${fqdn}:443/" ) ]]; then
   ok=yes
 fi
-result 5 "HTTP redirect" "${code} -> ${location}" "${ok}"
+result 7 "HTTP redirect" "${code} -> ${location}" "${ok}"
 
-echo ""
-echo "NOTE: Open https://${fqdn}/ in a browser and click the padlock to"
-echo "NOTE: see the Amazon-issued certificate."
 echo ""
 
 if [[ ${failed} -gt 0 ]]; then
-  echo "ERROR: ${failed} check(s) failed."
+  echo "ERROR: ${failed} check(s) failed. ./apply.sh prints the manual"
+  echo "       steps again (it changes nothing on a built lab)."
   exit 1
 fi
-echo "NOTE: All checks passed."
+echo "NOTE: All checks passed. https://${fqdn}/ is live with a"
+echo "NOTE: certificate from ACM, which renews it through the same CNAME."

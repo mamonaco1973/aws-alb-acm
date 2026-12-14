@@ -2,14 +2,21 @@
 # THE WHOLE LAB, IN ONE APPLY
 # ==============================================================================
 #
-#   ACM certificate for <host>.<zone>, DNS validation   (cert.tf)
-#   VPC, public and private subnets, NAT gateway        (network.tf)
-#   one NGINX backend on plain HTTP, private subnet     (backend.tf)
-#   ALB, :443 and :80 listeners, alias A record         (alb.tf)
+#   ACM: a requested certificate, left PENDING_VALIDATION,
+#        and an imported self-signed one for day one         (cert.tf)
+#   VPC, public and private subnets, NAT gateway             (network.tf)
+#   one NGINX backend on plain HTTP, private subnet          (backend.tf)
+#   ALB, :443 (self-signed) and :80 (redirect) listeners     (alb.tf)
 #
-# Everything builds at once except the :443 listener, which waits until
-# ACM has issued the certificate: that is the moment to publish the
-# validation CNAME by hand.
+# Nothing waits. The apply ends with a working ALB that serves HTTPS with
+# a self-signed certificate and no DNS name. The rest is done by hand, on
+# camera:
+#
+#   1  point <host>.<zone> at the ALB       -> browser says "Not secure"
+#   2  publish the validation CNAME         -> ACM issues the certificate
+#   3  swap the :443 listener's certificate -> browser shows the padlock
+#
+# With auto_validate (AUTO_VALIDATE=1) Terraform does all three itself.
 #
 # TLS ends at the ALB. The hop from the ALB to the backend stays inside the
 # VPC as plain HTTP: the certificate is the topic, not that hop.
@@ -19,6 +26,9 @@ terraform {
   required_providers {
     aws = {
       source = "hashicorp/aws"
+    }
+    tls = {
+      source = "hashicorp/tls"
     }
   }
 }
@@ -42,7 +52,7 @@ variable "host_name" {
 }
 
 variable "auto_validate" {
-  description = "Let Terraform create the validation record (AUTO_VALIDATE=1)."
+  description = "Let Terraform do the manual steps (AUTO_VALIDATE=1)."
   type        = bool
   default     = false
 }

@@ -2,9 +2,9 @@
 # OUTPUTS
 # ==============================================================================
 #
-# apply.sh prints the validation record from these for the manual step,
-# validate.sh checks it, and destroy.sh uses the name to delete a record
-# that was added by hand.
+# apply.sh prints the manual steps from these, validate.sh checks the
+# result, and destroy.sh uses the validation record's name to delete the
+# record if it was added by hand.
 # ==============================================================================
 
 output "fqdn" {
@@ -29,6 +29,10 @@ output "validation_record_type" {
 
 output "validation_record_value" {
   value = local.dvo.resource_record_value
+}
+
+output "self_signed_certificate_arn" {
+  value = aws_acm_certificate.self_signed.arn
 }
 
 output "auto_validate" {

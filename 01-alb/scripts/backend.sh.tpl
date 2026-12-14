@@ -65,9 +65,10 @@ cat > /var/www/html/index.html <<HTML
 <body>
 <main>
   <h1><span class="lock">&#128274;</span> ${fqdn}</h1>
-  <p>Served over HTTPS by an Application Load Balancer with a free public
-     certificate from AWS Certificate Manager, validated through DNS.</p>
-  <div class="flow">Browser <b>&mdash;HTTPS (ACM cert)&rarr;</b> ALB
+  <p>Served over HTTPS by an Application Load Balancer. TLS ends at the
+     ALB, so the certificate your browser checked is the ALB's: click the
+     padlock (or the "Not secure" warning) to see who issued it.</p>
+  <div class="flow">Browser <b>&mdash;HTTPS&rarr;</b> ALB
      &mdash;HTTP inside the VPC&rarr; this server</div>
   <table>
     <tr><td>You reached the ALB over</td><td id="proto">@PROTO@</td></tr>

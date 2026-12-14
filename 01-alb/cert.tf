@@ -1,12 +1,60 @@
 # ==============================================================================
-# ACM CERTIFICATE
+# DAY ONE: A SELF-SIGNED CERTIFICATE
+# ==============================================================================
+#
+# An HTTPS listener cannot exist without a certificate, and the real one
+# is not issued until someone publishes its validation record. So the
+# listener starts with a self-signed certificate for the same name,
+# generated here and imported into ACM (a listener only takes certificates
+# from ACM or IAM). Browsers reach the site but warn "Not secure": nobody
+# they trust vouches for it. That is the "before" picture.
+#
+# The private key ends up in Terraform state, which is acceptable for a
+# throwaway lab certificate and is exactly what ACM's own certificates
+# avoid: their keys never leave AWS.
+# ==============================================================================
+
+resource "tls_private_key" "self_signed" {
+  algorithm = "RSA"
+  rsa_bits  = 2048
+}
+
+resource "tls_self_signed_cert" "self_signed" {
+  private_key_pem = tls_private_key.self_signed.private_key_pem
+
+  subject {
+    common_name  = local.fqdn
+    organization = "alb-acm lab (self-signed)"
+  }
+  dns_names = [local.fqdn]
+
+  validity_period_hours = 720
+
+  allowed_uses = [
+    "key_encipherment",
+    "digital_signature",
+    "server_auth",
+  ]
+}
+
+resource "aws_acm_certificate" "self_signed" {
+  private_key      = tls_private_key.self_signed.private_key_pem
+  certificate_body = tls_self_signed_cert.self_signed.cert_pem
+
+  tags = {
+    Name = "alb-acm-self-signed"
+  }
+}
+
+# ==============================================================================
+# THE REAL CERTIFICATE: REQUESTED FROM ACM
 # ==============================================================================
 #
 # A free public certificate for <host>.<zone>, validated through DNS. ACM
 # answers the request with a CNAME record that someone has to publish in
 # the domain's DNS; until it can see that record the certificate stays in
-# PENDING_VALIDATION. By default that is left to you (the point of the
-# lab): apply.sh prints the record as soon as ACM has made it.
+# PENDING_VALIDATION. Nothing here waits for it: by default publishing the
+# record is manual step 2, and apply.sh prints it.
 #
 # The certificate lives in us-east-1, the ALB's region: an ALB can only use
 # an ACM certificate from its own region. (CloudFront is the exception that
@@ -29,12 +77,13 @@ locals {
 }
 
 # ==============================================================================
-# THE VALIDATION RECORD (AUTO_VALIDATE=1 only)
+# AUTOMATIC VALIDATION (AUTO_VALIDATE=1 only)
 # ==============================================================================
 #
-# The usual Terraform pattern writes each validation record into the zone
-# for you. With auto_validate off this has no instances and publishing the
-# record is left to you (apply.sh prints it).
+# The usual Terraform pattern: write each validation record into the zone,
+# then wait until ACM reports the certificate ISSUED. alb.tf then puts this
+# certificate on the listener straight away. With auto_validate off, both
+# resources have no instances.
 #
 # allow_overwrite lets this take over a record that was added by hand
 # earlier for the same certificate.
@@ -58,28 +107,11 @@ resource "aws_route53_record" "cert_validation" {
   allow_overwrite = true
 }
 
-# ==============================================================================
-# WAIT FOR ISSUED
-# ==============================================================================
-#
-# Creates nothing in AWS: it only waits until ACM reports the certificate
-# ISSUED. The :443 listener takes its certificate ARN from here, so
-# Terraform builds everything else in parallel and holds back only the
-# listener, because an ALB will not take a certificate that is still
-# PENDING_VALIDATION.
-#
-# In manual mode there are no record names to pass; the wait simply lasts
-# until someone publishes the CNAME and ACM finds it. If that takes longer
-# than the timeout, the apply fails and a rerun picks up the wait again.
-# ==============================================================================
-
 resource "aws_acm_certificate_validation" "lab" {
-  certificate_arn = aws_acm_certificate.lab.arn
-  validation_record_fqdns = var.auto_validate ? [
-    for r in aws_route53_record.cert_validation : r.fqdn
-  ] : null
+  count = var.auto_validate ? 1 : 0
 
-  timeouts {
-    create = "60m"
-  }
+  certificate_arn = aws_acm_certificate.lab.arn
+  validation_record_fqdns = [
+    for r in aws_route53_record.cert_validation : r.fqdn
+  ]
 }
