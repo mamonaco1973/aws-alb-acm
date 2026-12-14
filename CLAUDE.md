@@ -1,19 +1,26 @@
 # aws-alb-acm
 
-Lab for the video "HTTPS on an AWS Load Balancer: Free ACM Certificate + DNS Validation Explained". An ACM public certificate is requested with DNS validation, the validation CNAME is added **by hand** (the point of the video), and an ALB then serves HTTPS with it. `AUTO_VALIDATE=1` is the hands-off variant where Terraform writes the record.
+Lab for the video "HTTPS on an AWS Load Balancer: Free ACM Certificate + DNS Validation Explained". One Terraform apply builds everything with nothing waiting: the ALB serves :443 with a **self-signed** certificate, and the real ACM certificate is requested and left in PENDING_VALIDATION. Three manual steps follow, done on camera: point the name at the ALB ("Not secure"), publish the validation CNAME (ACM → Issued), swap the listener's certificate (padlock). `AUTO_VALIDATE=1` is the hands-off variant where Terraform does all three.
 
 ## Architecture
 
 ```
-01-alb (one apply): aws_acm_certificate (DNS) ──> PENDING_VALIDATION
-          + VPC, NAT, backend, ALB, target group, :80 redirect, alias A (built in parallel)
-          aws_acm_certificate_validation (always; record fqdns only with AUTO_VALIDATE=1, 60m timeout)
-              │  (manual) apply.sh's background show_record prints the CNAME; you add it in Route 53
-              v  ISSUED
-          aws_lb_listener.https (certificate_arn from the validation resource → created last)
-Browser ──> Route 53 alias A alb-acm.<zone> ──> ALB :443 (cert, TLS13-1-2-2021-06) ──HTTP :80──> NGINX (private subnet)
-                                                ALB :80 ──> 301 https
-                                                NGINX ──> NAT gateway (apt, SSM)
+01-alb (one apply, nothing waits in manual mode):
+  tls_private_key + tls_self_signed_cert ──> aws_acm_certificate.self_signed (imported)
+  aws_acm_certificate.lab (DNS validation) ──> PENDING_VALIDATION
+  VPC 10.0.1.0/24, NAT, SGs, backend, ALB, target group
+  aws_lb_listener.https :443  cert = self-signed (manual) | validation[0].certificate_arn (auto)
+                              ignore_changes = [certificate_arn]; depends_on aws_acm_certificate.lab
+  aws_lb_listener.http :80 ──> 301 https
+  auto only (count/for_each): aws_route53_record.alb (alias A), cert_validation records,
+                              aws_acm_certificate_validation
+
+Manual steps (steps.sh prints them with real values):
+  1  Route 53: alb-acm CNAME → ALB DNS name (or alias A)   → browser "Not secure"
+  2  Route 53: validation CNAME                             → ACM Issued
+  3  EC2 console: HTTPS:443 → Edit listener → From ACM → the requested cert (match the ID)
+
+Browser ──> alb-acm.<zone> ──> ALB :443 (TLS13-1-2-2021-06) ──HTTP :80──> NGINX (private subnet) ──> NAT (apt, SSM)
 ```
 
 ## Layout
@@ -21,24 +28,46 @@ Browser ──> Route 53 alias A alb-acm.<zone> ──> ALB :443 (cert, TLS13-1-
 ```
 aws-alb-acm/
 ├── lab.env            # ZONE_NAME (existing public zone) + HOST_NAME (alb-acm)
-├── 01-alb/            # cert request (+ validation record only when auto_validate), VPC 10.0.1.0/24,
-│   │                  # NAT, SGs, backend, ALB, TG, :80 redirect, alias record
+├── 01-alb/            # the only Terraform root
+│   ├── main.tf        # providers (aws, tls), inputs incl. auto_validate
+│   ├── cert.tf        # self-signed (imported) + requested cert; auto-only validation record + wait
+│   ├── network.tf     # VPC, subnets, NAT, ALB/backend SGs
+│   ├── backend.tf     # SSM-only role, Ubuntu 26.04 NGINX instance
+│   ├── alb.tf         # ALB, TG, :443 (self-signed, ignore_changes), :80 redirect, auto-only alias
+│   ├── outputs.tf
 │   └── scripts/backend.sh.tpl   # NGINX :80, page shows X-Forwarded-Proto via sub_filter
-├── apply.sh           # show_record & + terraform apply (blocks on ISSUED) → TG healthy → validate
-├── validate.sh        # 5 checks: ISSUED, CNAME @zone NS, HTTPS no -k, issuer Amazon, 80→301
-├── destroy.sh         # terraform destroy → CLI delete of the hand-made CNAME
+├── apply.sh           # terraform apply → TG healthy → ALB URL + ./steps.sh (auto: → validate.sh)
+├── steps.sh           # prints manual steps 1-3 (or the ones passed as args) with real values
+├── validate.sh        # 7 checks; prints ALB URL; on failure runs ./steps.sh for open steps
+├── destroy.sh         # terraform destroy → CLI delete of the alb-acm record and validation CNAME
 ├── check_env.sh       # tools, AWS login, zone delegation
 └── make_diagram.py    # architecture-{light,dark}.svg
 ```
 
+## validate.sh checks
+
+| # | Check | Step |
+|---|---|---|
+| 1 | `alb-acm.<zone>` at the zone NS is a CNAME to the ALB, or A records overlapping the ALB's IPs (alias) | 1 |
+| 2 | validation CNAME at the zone NS equals ACM's value | 2 |
+| 3 | ACM status ISSUED | 2 |
+| 4 | listener's default cert (`describe-listener-certificates`) is the requested cert, not the self-signed one | 3 |
+| 5 | `curl` without `-k` (via `--connect-to` the ALB) returns the backend page | 3 |
+| 6 | presented cert CN = fqdn, issuer `Amazon*` (issuer == subject → "self-signed") | 3 |
+| 7 | `http://` → 301 to `https://<fqdn>[:443]/` | – |
+
 ## Gotchas
 
-- ACM gives the same validation CNAME to every certificate the account requests for the same name, so a leftover record makes the next certificate validate instantly. `destroy.sh` deletes the record for that reason; the record name comes from 01-alb's outputs, read before its destroy.
+- ACM gives the same validation CNAME to every certificate the account requests for the same name, so a leftover record makes the next certificate validate instantly. `destroy.sh` deletes it; the name comes from 01-alb's outputs, read before the destroy.
+- `destroy.sh` deletes the `alb-acm` record (CNAME or A) only if it points at `elb.amazonaws.com`; the zone id is looked up by name, so it works without state.
+- The listener `depends_on` the requested cert: after the manual swap it uses it, and ACM refuses to delete an in-use cert, so destroy must remove the listener first.
+- `ignore_changes = [certificate_arn]` keeps the manual swap across reruns of apply.sh.
+- Both certs have the same domain name; in the console they differ by type (Imported vs Amazon issued) and ID. steps.sh prints the requested cert's ID.
 - DNS checks query the zone's own name server (`DelegationSet.NameServers[0]`), not the local resolver, which can cache NXDOMAIN for the SOA negative TTL.
-- Only the :443 listener needs the cert (ALBs reject a PENDING_VALIDATION cert); it takes `aws_acm_certificate_validation.lab.certificate_arn`, so Terraform holds just that resource.
-- terraform apply can't print outputs mid-apply, so apply.sh runs `show_record` in the background: finds the PENDING_VALIDATION cert for the fqdn via list-certificates, waits for its ResourceRecord, prints the box in one printf, exits; killed by an EXIT trap.
-- A target group runs no health checks until a listener forwards to it; the :80 listener only redirects, so apply.sh waits for target health after the apply.
-- Switching an existing deployment from AUTO_VALIDATE=1 to manual makes Terraform delete its record. Pick one mode per deployment.
+- `terraform output -raw` with no state exits 0 with empty stdout; scripts test for empty values instead of relying on `set -e`.
+- The ALB's redirect Location includes `:443` (`https://<fqdn>:443/`); validate.sh accepts both forms.
+- Pick one mode per deployment; destroy before switching AUTO_VALIDATE.
+- Not yet run end to end: the manual steps 1-3 (after-state validate.sh) and the AUTO_VALIDATE path (plan only: 32 resources).
 
 ## House rules
 

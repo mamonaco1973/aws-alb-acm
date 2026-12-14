@@ -10,22 +10,22 @@ do. That is where most people get stuck.
 This lab builds everything first and leaves that part to you, **by hand**,
 so you can see each piece:
 
-1. `./apply.sh` builds the whole lab in one Terraform apply, with nothing
-   to wait for. The ALB serves HTTPS on `:443` with a **self-signed**
-   certificate, `:80` redirects to HTTPS, and an NGINX backend sits in a
-   private subnet. The real certificate is requested from ACM and left in
-   **Pending validation**. No DNS records are created.
-2. **You** point `alb-acm.<your zone>` at the ALB. The site loads, but the
-   browser says **Not secure**.
-3. **You** add ACM's validation CNAME to the zone. ACM finds it and the
-   certificate becomes **Issued**.
-4. **You** swap the listener's certificate from the self-signed one to the
-   ACM one. Reload: **padlock**, issued by Amazon.
-5. `./validate.sh` checks all of it end to end.
+* **`./apply.sh`** builds the whole lab in one Terraform apply, with
+  nothing to wait for. The ALB serves HTTPS on `:443` with a
+  **self-signed** certificate, `:80` redirects to HTTPS, and an NGINX
+  backend sits in a private subnet. The real certificate is requested from
+  ACM and left in **Pending validation**. No DNS records are created.
+* **Step 1:** you point `alb-acm.<your zone>` at the ALB. The site loads,
+  but the browser says **Not secure**.
+* **Step 2:** you add ACM's validation CNAME to the zone. ACM finds it and
+  the certificate becomes **Issued**.
+* **Step 3:** you swap the listener's certificate from the self-signed one
+  to the ACM one. Reload: **padlock**, issued by Amazon.
+* **`./validate.sh`** checks all of it end to end.
 
-`apply.sh` ends by printing steps 2–4 with your record names, values and
+`apply.sh` ends by printing steps 1–3 with your record names, values and
 certificate ID filled in. Set `AUTO_VALIDATE=1` to see the hands-off
-version, where Terraform does steps 2–4 itself. That is how you would
+version, where Terraform does steps 1–3 itself. That is how you would
 normally do it when the zone is in Route 53.
 
 <picture>
@@ -54,8 +54,8 @@ Regenerate the diagrams with `python make_diagram.py`.
   value, which usually takes a few minutes, the status changes from
   `PENDING_VALIDATION` to `ISSUED`.
 * **The same record keeps auto-renewal working. Leave it in place.** ACM
-  certificates expire (VALIDITY), and ACM starts renewing them well before
-  that. It validates again through the **same** CNAME, with no action from
+  certificates expire, and ACM starts renewing them well before that. It
+  validates again through the **same** CNAME, with no action from
   you, as long as the record is still there and the certificate is in use.
   Delete the record and the renewal stalls. You then get an email from AWS
   and, if no one acts, an expired certificate on your load balancer.
@@ -163,8 +163,10 @@ The connection is encrypted either way. What's missing is a certificate
 authority the browser trusts to say this really is your site.
 
 A name that you looked up before the record existed can stay "not found"
-in your local DNS cache for a while. If the browser can't find the site,
-wait a minute or flush the cache.
+in your local DNS cache for up to 15 minutes. That's Route 53's default:
+resolvers keep a "no such name" answer for the lesser of the zone's SOA
+TTL (900 seconds) and its minimum field. If the browser can't find the
+site, flush the cache or wait.
 
 ### Step 2: validate the ACM certificate
 
@@ -303,9 +305,9 @@ AUTO_VALIDATE=1 ./apply.sh    # Terraform does the steps too
 ./validate.sh
 ```
 
-After all three steps:
-
-VALIDATE_AFTER
+After all three steps, all seven checks pass and it ends with
+`NOTE: All checks passed.` (Example output will be added after the first
+recorded run through the steps.)
 
 | # | Check | What it proves | Step |
 |---|---|---|---|
@@ -403,4 +405,25 @@ them. Route 53 charges $0.50 a month for the hosted zone you already have.
 
 ## Notes from building it
 
-NOTES
+* **ACM reused the same validation CNAME every time.** Four certificate
+  requests for `alb-acm.mikes-cloud-solutions.com` over one day, each
+  deleted before the next, all got the same `_4e527f...` record. That is
+  why `destroy.sh` deletes it: a leftover record skips step 2.
+* **An ALB listener won't take a pending certificate**, and an HTTPS
+  listener needs one to exist. Earlier versions of this lab waited for
+  `ISSUED` before creating `:443` (in Terraform, or with a polling script).
+  Starting on a self-signed certificate removed every wait from the manual
+  path, and it gives the video its "Not secure" before-picture.
+* **A target group runs no health checks until a listener forwards to
+  it.** The `:80` listener only redirects, so the backend reports healthy
+  only once `:443` exists.
+* **The ALB's redirect keeps the port it is given.** With `port = "443"`
+  the `Location` header is `https://alb-acm.<zone>:443/`. Browsers treat it
+  the same as `https://alb-acm.<zone>/`.
+* **`terraform output -raw` exits 0 with nothing on stdout when there is no
+  state**, so `set -e` doesn't catch an undeployed lab. The scripts check
+  for empty values instead.
+* **Timings** in us-east-1: the apply is about 3 minutes of Terraform
+  (ALB 2m22s, NAT gateway 1m34s, in parallel) and about 4¾ minutes for
+  the whole of `apply.sh`, including the health check. `destroy.sh` takes
+  about 2 minutes.
