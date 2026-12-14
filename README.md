@@ -286,17 +286,22 @@ first.
 ## Prerequisites
 
 * [An AWS Account](https://aws.amazon.com/console/)
-* A **public Route 53 hosted zone** for your domain, delegated from the
-  registrar. This lab uses `mikes-cloud-solutions.com`; set `ZONE_NAME` in
-  `lab.env` to use your own. `HOST_NAME` (default `alb-acm`) is the label in
-  front of it.
+* A **domain whose public DNS you can add records to**, at any DNS host:
+  Route 53, GoDaddy, Cloudflare, Namecheap or your company's DNS. This lab
+  uses `mikes-cloud-solutions.com`; set `ZONE_NAME` in `lab.env` to use
+  your own. `HOST_NAME` (default `alb-acm`) is the label in front of it.
+  Only `AUTO_VALIDATE=1` needs a **Route 53 hosted zone** for the domain in
+  this account, because Terraform writes the records there.
 * [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html)
 * [Terraform](https://developer.hashicorp.com/terraform/install)
 * `jq`, `dig`, `curl` and `openssl` in PATH
 
-`check_env.sh` checks all of these. It also confirms that public DNS for
-the zone points at the Route 53 name servers. If it doesn't, ACM can't see
-the record and the certificate never leaves Pending validation.
+`check_env.sh` checks all of these. It finds the name servers that public
+DNS gives for the domain: if this account's Route 53 hosted zone is the
+one they point at, `steps.sh` prints Route 53's menu path and `destroy.sh`
+deletes your records for you; otherwise the steps say "at the DNS host
+for your domain" and `destroy.sh` lists the records for you to delete.
+With `AUTO_VALIDATE=1`, a domain that Route 53 doesn't serve is an error.
 
 ## Download
 
@@ -313,7 +318,8 @@ AUTO_VALIDATE=1 ./apply.sh    # Terraform does the steps too
 ```
 
 `apply.sh`:
-1. `check_env.sh`: tools, AWS credentials, hosted zone and delegation.
+1. `check_env.sh`: tools, AWS credentials, and where the domain's DNS is
+   hosted (Route 53 is required only with `AUTO_VALIDATE=1`).
 2. `terraform apply` in `01-alb/`: the VPC with public and private subnets
    and a NAT gateway, the backend, the self-signed certificate, the ALB
    with its `:443` and `:80` listeners, and the ACM certificate request.
@@ -414,9 +420,14 @@ certificate check. That way a local DNS cache can't fail them.
    certificates (and, after `AUTO_VALIDATE=1`, Terraform's DNS records).
    The `:443` listener goes before the requested certificate, because ACM
    won't delete a certificate that a listener still uses.
-2. The two records you added by hand, deleted with the AWS CLI: the
+2. The two records you added in the manual steps, deleted with the AWS CLI
+   when this account's Route 53 hosted zone serves the domain: the
    `alb-acm` record (CNAME or alias, only if it points at a load balancer)
-   and the validation CNAME. A record that is already gone is skipped.
+   and the validation CNAME. A record that is already gone is skipped. At
+   any other DNS host, `destroy.sh` lists the two records for you to
+   delete there. Do delete the validation CNAME: ACM gives the next
+   certificate for the same name the same record, so a leftover one skips
+   step 2.
 
 The hosted zone and its other records are never touched. `destroy.sh` is
 safe to run again, and it works at any point, before or after the manual
@@ -435,7 +446,8 @@ Per hour while the lab is up, in us-east-1:
 That is roughly **$0.10 an hour**, and the NAT gateway is the biggest single
 line. **The ACM public certificate is free**, and so are its renewals and
 the imported self-signed one. You pay only for the load balancer that uses
-them. Route 53 charges $0.50 a month for the hosted zone you already have.
+them. If your domain is in Route 53, the hosted zone you already have costs
+$0.50 a month.
 
 ## Files
 
@@ -449,7 +461,8 @@ them. Route 53 charges $0.50 a month for the hosted zone you already have.
 | `01-alb/alb.tf` | ALB, target group, `:443` listener (self-signed, `ignore_changes` on its certificate), `:80` redirect, alias record with `auto_validate` |
 | `01-alb/outputs.tf` | Certificate ARNs, the validation record, the ALB's DNS name, the listener |
 | `01-alb/scripts/backend.sh.tpl` | The backend's ten-year self-signed certificate, NGINX on 443, and the demo page |
-| `check_env.sh` | Tools, AWS login, zone delegation |
+| `check_env.sh` | Tools, AWS login, where the domain's DNS is hosted |
+| `dns.sh` | Sourced helper: the domain's own name server from public DNS, and the Route 53 hosted zone if this account's serves the domain |
 | `apply.sh` / `validate.sh` / `destroy.sh` | Lab lifecycle |
 | `steps.sh` | Prints the manual steps with this lab's values; `./steps.sh 2 3` prints only those |
 | `make_diagram.py` | Regenerates `architecture-{light,dark}.svg` |

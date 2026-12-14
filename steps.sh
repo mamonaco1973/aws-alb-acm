@@ -18,6 +18,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 source ./lab.env
+source ./dns.sh
 
 # One terraform output call for all values: each call takes about three
 # seconds, which adds up on camera.
@@ -29,7 +30,6 @@ out() {
 fqdn=$(out fqdn)
 cert_arn=$(out certificate_arn)
 alb_dns=$(out alb_dns_name)
-zone_id=$(out zone_id)
 rr_name=$(out validation_record_name)
 rr_value=$(out validation_record_value)
 
@@ -38,8 +38,16 @@ if [[ -z "${cert_arn}" || -z "${alb_dns}" ]]; then
   exit 1
 fi
 
-ns=$(aws route53 get-hosted-zone --id "${zone_id}" \
-  --query "DelegationSet.NameServers[0]" --output text)
+# The domain's own name server, whichever DNS host serves it.
+ns=$(zone_ns)
+
+# Console wording: Route 53's own menu path when this account's hosted zone
+# serves the domain, otherwise the generic "your DNS host".
+if r53_serves "$(r53_zone_id)"; then
+  where="Route 53 > Hosted zones > ${ZONE_NAME} > Create record"
+else
+  where="At the DNS host for ${ZONE_NAME}, add a record"
+fi
 
 site_label=${fqdn%."${ZONE_NAME}"}
 rr_label=${rr_name%.}
@@ -59,7 +67,7 @@ for step in "${steps[@]}"; do
       cat <<EOF
 
 Step 1  Point ${fqdn} at the ALB
-        Route 53 > Hosted zones > ${ZONE_NAME} > Create record
+        ${where}
           Record name:  ${site_label}
           Record type:  CNAME
           Value:        ${alb_dns}
@@ -71,7 +79,7 @@ EOF
       cat <<EOF
 
 Step 2  Validate the ACM certificate
-        Route 53 > Hosted zones > ${ZONE_NAME} > Create record
+        ${where}
           Record name:  ${rr_label}
           Record type:  CNAME
           Value:        ${rr_value}

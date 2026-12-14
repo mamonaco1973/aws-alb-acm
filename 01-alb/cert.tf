@@ -99,7 +99,7 @@ resource "aws_route53_record" "cert_validation" {
     }
   } : {}
 
-  zone_id         = data.aws_route53_zone.zone.zone_id
+  zone_id         = data.aws_route53_zone.zone[0].zone_id
   name            = each.value.name
   type            = each.value.type
   ttl             = 300

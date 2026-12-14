@@ -76,8 +76,12 @@ locals {
 }
 
 # Looked up, never managed: destroy leaves the zone and its other records
-# alone.
+# alone. Only AUTO_VALIDATE=1 needs it (Terraform writes the records
+# there); the manual steps work at any DNS host, so manual mode never
+# looks for a Route 53 zone.
 data "aws_route53_zone" "zone" {
+  count = var.auto_validate ? 1 : 0
+
   name         = var.zone_name
   private_zone = false
 }

@@ -7,7 +7,9 @@
 # uses it. Terraform also removes the DNS records if it made them
 # (AUTO_VALIDATE=1).
 #
-# The two records from the manual steps are then deleted with the CLI:
+# The two records from the manual steps are then deleted with the CLI when
+# this account's Route 53 hosted zone serves the domain; at any other DNS
+# host the script lists them for you to delete there:
 #
 #   <host>.<zone>         step 1, the name pointing at the ALB
 #   the validation CNAME  step 2
@@ -31,6 +33,7 @@ export AWS_REGION="us-east-1"
 
 # Same names apply.sh used.
 source ./lab.env
+source ./dns.sh
 
 fqdn="${HOST_NAME}.${ZONE_NAME}"
 
@@ -63,9 +66,26 @@ cd ..
 # first and sent as is.
 # ==============================================================================
 
-zone_id=$(aws route53 list-hosted-zones-by-name --dns-name "${ZONE_NAME}" \
-  --query "HostedZones[?Name=='${ZONE_NAME}.' && Config.PrivateZone==\`false\`].Id | [0]" \
-  --output text)
+zone_id=$(r53_zone_id)
+
+# ------------------------------------------------------------------------------
+# Another DNS host: list the records instead
+# ------------------------------------------------------------------------------
+# The script can only edit Route 53. Elsewhere the records must be removed
+# by you; a leftover validation CNAME would validate the next run's
+# certificate by itself, so it is called out.
+# ------------------------------------------------------------------------------
+
+if ! r53_serves "${zone_id}"; then
+  echo "NOTE: ${ZONE_NAME} is not served by Route 53 in this account."
+  echo "      Delete these records at your DNS host:"
+  echo "        ${fqdn}  (step 1, the name pointing at the ALB)"
+  if [[ -n "${rr_name}" ]]; then
+    echo "        ${rr_name%.}  (step 2, the validation CNAME)"
+  fi
+  echo "NOTE: Teardown complete."
+  exit 0
+fi
 
 # ------------------------------------------------------------------------------
 # find_record NAME TYPE

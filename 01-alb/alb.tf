@@ -128,7 +128,7 @@ resource "aws_lb_listener" "http" {
 resource "aws_route53_record" "alb" {
   count = var.auto_validate ? 1 : 0
 
-  zone_id = data.aws_route53_zone.zone.zone_id
+  zone_id = data.aws_route53_zone.zone[0].zone_id
   name    = local.fqdn
   type    = "A"
 

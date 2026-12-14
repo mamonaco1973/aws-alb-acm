@@ -33,6 +33,10 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
+# ZONE_NAME, for finding the domain's own name server (dns.sh).
+source ./lab.env
+source ./dns.sh
+
 export AWS_DEFAULT_REGION="us-east-1"
 export AWS_REGION="us-east-1"
 
@@ -53,7 +57,6 @@ out() {
 fqdn=$(out fqdn)
 cert_arn=$(out certificate_arn)
 self_arn=$(out self_signed_certificate_arn)
-zone_id=$(out zone_id)
 rr_name=$(out validation_record_name)
 rr_value=$(out validation_record_value)
 alb_dns=$(out alb_dns_name)
@@ -66,8 +69,8 @@ fi
 
 cert=$(aws acm describe-certificate --certificate-arn "${cert_arn}" \
   --output json | jq '.Certificate')
-ns=$(aws route53 get-hosted-zone --id "${zone_id}" \
-  --query "DelegationSet.NameServers[0]" --output text)
+# The domain's own name server, whichever DNS host serves it.
+ns=$(zone_ns)
 
 echo ""
 echo "============================================================"

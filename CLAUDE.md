@@ -27,7 +27,7 @@ Browser ──> alb-acm.<zone> ──> ALB :443 (TLS13-1-2-2021-06) ──HTTPS 
 
 ```
 aws-alb-acm/
-├── lab.env            # ZONE_NAME (existing public zone) + HOST_NAME (alb-acm)
+├── lab.env            # ZONE_NAME (any domain with public DNS) + HOST_NAME (alb-acm)
 ├── 01-alb/            # the only Terraform root
 │   ├── main.tf        # providers (aws, tls), inputs incl. auto_validate
 │   ├── cert.tf        # self-signed (imported) + requested cert; auto-only validation record + wait
@@ -41,7 +41,8 @@ aws-alb-acm/
 ├── steps.sh           # prints manual steps 1-3 (or the ones passed as args) with real values
 ├── validate.sh        # 8 checks; prints ALB URL; on failure runs ./steps.sh for open steps
 ├── destroy.sh         # terraform destroy → CLI delete of the alb-acm record and validation CNAME
-├── check_env.sh       # tools, AWS login, zone delegation
+├── check_env.sh       # tools, AWS login, domain's DNS (Route 53 only for AUTO_VALIDATE)
+├── dns.sh             # sourced: zone_ns (public DNS), r53_zone_id, r53_serves
 └── make_diagram.py    # architecture-{light,dark}.svg
 ```
 
@@ -65,7 +66,8 @@ aws-alb-acm/
 - The listener `depends_on` the requested cert: after the manual swap it uses it, and ACM refuses to delete an in-use cert, so destroy must remove the listener first.
 - `ignore_changes = [certificate_arn]` keeps the manual swap across reruns of apply.sh.
 - Both certs have the same domain name; in the console they differ by type (Imported vs Amazon issued) and ID. steps.sh prints the requested cert's ID.
-- DNS checks query the zone's own name server (`DelegationSet.NameServers[0]`), not the local resolver, which can cache NXDOMAIN for the SOA negative TTL.
+- Route 53 is NOT required in manual mode (2026-12-14): the domain can be at any DNS host. `data.aws_route53_zone` has `count = auto_validate ? 1 : 0`; scripts find the authoritative NS with `dig NS` (dns.sh `zone_ns`) and use the Route 53 API only when `r53_serves` (the account's hosted zone matches public delegation): steps.sh prints the Route 53 path or "at the DNS host", destroy.sh deletes the records or lists them. check_env.sh errors only for AUTO_VALIDATE=1 without a serving zone.
+- DNS checks query the domain's own name server (dns.sh `zone_ns`, from public DNS), not the local resolver, which can cache NXDOMAIN for the SOA negative TTL.
 - `terraform output -raw` with no state exits 0 with empty stdout; scripts test for empty values instead of relying on `set -e`.
 - The target group is HTTPS:443; the ALB does not validate target certs, so the backend's openssl self-signed cert (10 years, CN alb-acm-backend) needs no trust setup. The page's two hops: X-Forwarded-Proto (front) and $ssl_protocol (back).
 - The ALB's redirect Location includes `:443` (`https://<fqdn>:443/`); validate.sh accepts both forms.
