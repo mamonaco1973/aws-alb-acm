@@ -5,11 +5,9 @@
 # Two public and two private subnets across two Availability Zones (an ALB
 # needs at least two):
 #
-#   public  - the ALB, the NLB and the NAT gateway; the only internet-facing
-#             pieces.
-#   private - the backend, with no public IP. The load balancers are the
-#             only way in; the NAT gateway is its only way out (apt and
-#             SSM).
+#   public  - the ALB and the NAT gateway; the only internet-facing pieces.
+#   private - the backend, with no public IP. The ALB is the only way in;
+#             the NAT gateway is its only way out (apt and SSM).
 #
 # One NAT gateway, in us-east-1a, keeps the cost down. Production would run
 # one per Availability Zone.
@@ -21,7 +19,7 @@ resource "aws_vpc" "lb_vpc" {
   enable_dns_hostnames = true
 
   tags = {
-    Name = "pq-tls-vpc"
+    Name = "alb-acm-vpc"
   }
 }
 
@@ -29,7 +27,7 @@ resource "aws_internet_gateway" "lb_igw" {
   vpc_id = aws_vpc.lb_vpc.id
 
   tags = {
-    Name = "pq-tls-igw"
+    Name = "alb-acm-igw"
   }
 }
 
@@ -42,7 +40,7 @@ resource "aws_route_table" "public" {
   }
 
   tags = {
-    Name = "pq-tls-public-rt"
+    Name = "alb-acm-public-rt"
   }
 }
 
@@ -53,7 +51,7 @@ resource "aws_subnet" "public_a" {
   map_public_ip_on_launch = false
 
   tags = {
-    Name = "pq-tls-public-a"
+    Name = "alb-acm-public-a"
   }
 }
 
@@ -64,7 +62,7 @@ resource "aws_subnet" "public_b" {
   map_public_ip_on_launch = false
 
   tags = {
-    Name = "pq-tls-public-b"
+    Name = "alb-acm-public-b"
   }
 }
 
@@ -82,7 +80,7 @@ resource "aws_eip" "nat" {
   domain = "vpc"
 
   tags = {
-    Name = "pq-tls-nat-eip"
+    Name = "alb-acm-nat-eip"
   }
 
   depends_on = [aws_internet_gateway.lb_igw]
@@ -93,7 +91,7 @@ resource "aws_nat_gateway" "nat" {
   subnet_id     = aws_subnet.public_a.id
 
   tags = {
-    Name = "pq-tls-nat"
+    Name = "alb-acm-nat"
   }
 }
 
@@ -106,7 +104,7 @@ resource "aws_route_table" "private" {
   }
 
   tags = {
-    Name = "pq-tls-private-rt"
+    Name = "alb-acm-private-rt"
   }
 }
 
@@ -116,7 +114,7 @@ resource "aws_subnet" "private_a" {
   availability_zone = "us-east-1a"
 
   tags = {
-    Name = "pq-tls-private-a"
+    Name = "alb-acm-private-a"
   }
 }
 
@@ -126,7 +124,7 @@ resource "aws_subnet" "private_b" {
   availability_zone = "us-east-1b"
 
   tags = {
-    Name = "pq-tls-private-b"
+    Name = "alb-acm-private-b"
   }
 }
 
@@ -144,34 +142,29 @@ resource "aws_route_table_association" "private_b" {
 # SECURITY GROUPS
 # ==============================================================================
 #
-#   ALB      443 classic, 8443 post-quantum
-#   NLB      443 classic, 8443 post-quantum
-#   backend  443 and 8443, only from the two load balancer groups
+#   ALB      80 (only to redirect) and 443 from allowed_cidr
+#   backend  80, only from the ALB's security group
 #
-# The backend port matches the front listener port, so the backend's page
-# can say which listener a request came through. The NLB keeps the client's
-# own IP as the source address, but a backend rule that references the
-# NLB's security group still matches the traffic the NLB forwards. There is
-# no SSH; administration goes through SSM.
+# There is no SSH; administration goes through SSM Session Manager.
 # ==============================================================================
 
 resource "aws_security_group" "alb" {
-  name        = "pq-tls-alb-sg"
-  description = "HTTPS to the ALB"
+  name        = "alb-acm-alb-sg"
+  description = "HTTP and HTTPS to the ALB"
   vpc_id      = aws_vpc.lb_vpc.id
 
   ingress {
-    description = "HTTPS, classic policy"
-    from_port   = 443
-    to_port     = 443
+    description = "HTTP, redirected to HTTPS"
+    from_port   = 80
+    to_port     = 80
     protocol    = "tcp"
     cidr_blocks = [var.allowed_cidr]
   }
 
   ingress {
-    description = "HTTPS, post-quantum policy"
-    from_port   = 8443
-    to_port     = 8443
+    description = "HTTPS with the ACM certificate"
+    from_port   = 443
+    to_port     = 443
     protocol    = "tcp"
     cidr_blocks = [var.allowed_cidr]
   }
@@ -184,62 +177,21 @@ resource "aws_security_group" "alb" {
   }
 
   tags = {
-    Name = "pq-tls-alb-sg"
-  }
-}
-
-resource "aws_security_group" "nlb" {
-  name        = "pq-tls-nlb-sg"
-  description = "TLS to the NLB"
-  vpc_id      = aws_vpc.lb_vpc.id
-
-  ingress {
-    description = "TLS, classic policy"
-    from_port   = 443
-    to_port     = 443
-    protocol    = "tcp"
-    cidr_blocks = [var.allowed_cidr]
-  }
-
-  ingress {
-    description = "TLS, post-quantum policy"
-    from_port   = 8443
-    to_port     = 8443
-    protocol    = "tcp"
-    cidr_blocks = [var.allowed_cidr]
-  }
-
-  egress {
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-
-  tags = {
-    Name = "pq-tls-nlb-sg"
+    Name = "alb-acm-alb-sg"
   }
 }
 
 resource "aws_security_group" "backend" {
-  name        = "pq-tls-backend-sg"
-  description = "TLS from the load balancers only"
+  name        = "alb-acm-backend-sg"
+  description = "HTTP from the ALB only"
   vpc_id      = aws_vpc.lb_vpc.id
 
   ingress {
-    description     = "TLS from the classic listeners"
-    from_port       = 443
-    to_port         = 443
+    description     = "HTTP from the ALB"
+    from_port       = 80
+    to_port         = 80
     protocol        = "tcp"
-    security_groups = [aws_security_group.alb.id, aws_security_group.nlb.id]
-  }
-
-  ingress {
-    description     = "TLS from the post-quantum listeners"
-    from_port       = 8443
-    to_port         = 8443
-    protocol        = "tcp"
-    security_groups = [aws_security_group.alb.id, aws_security_group.nlb.id]
+    security_groups = [aws_security_group.alb.id]
   }
 
   egress {
@@ -250,6 +202,6 @@ resource "aws_security_group" "backend" {
   }
 
   tags = {
-    Name = "pq-tls-backend-sg"
+    Name = "alb-acm-backend-sg"
   }
 }

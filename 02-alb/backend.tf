@@ -2,12 +2,12 @@
 # BACKEND ROLE
 # ==============================================================================
 #
-# SSM Session Manager and Run Command only: apply.sh uses Run Command to
-# wait for the bootstrap to finish. The backend needs nothing else from AWS.
+# SSM Session Manager only, so the instance can be reached for debugging
+# without SSH or a public IP. The backend needs nothing else from AWS.
 # ==============================================================================
 
 resource "aws_iam_role" "backend" {
-  name = "pq-tls-backend-role"
+  name = "alb-acm-backend-role"
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
@@ -25,7 +25,7 @@ resource "aws_iam_role_policy_attachment" "ssm" {
 }
 
 resource "aws_iam_instance_profile" "backend" {
-  name = "pq-tls-backend-profile"
+  name = "alb-acm-backend-profile"
   role = aws_iam_role.backend.name
 }
 
@@ -33,30 +33,9 @@ resource "aws_iam_instance_profile" "backend" {
 # BACKEND
 # ==============================================================================
 #
-# One Ubuntu 26.04 instance running NGINX in a private subnet with no public
-# IP. Ubuntu 26.04 ships OpenSSL 3.5, which offers X25519MLKEM768 by
-# default, so NGINX speaks post-quantum TLS with no extra setup.
-#
-# NGINX serves the demo page with TLS on two ports:
-#
-#   443   from the classic listeners       (ALB 443, NLB 443), classical
-#         groups only
-#   8443  from the post-quantum listeners  (ALB 8443, NLB 8443), hybrid
-#         ML-KEM first
-#
-# Limiting 443 matters for the ALB: it offers its targets ML-KEM from every
-# listener, so the backend is what keeps the classic listener classical on
-# both hops.
-#
-# The page draws both hops of the request. Hop 1, browser to load
-# balancer, comes from the listener's policy: the backend never sees that
-# handshake. Hop 2, load balancer to backend, is measured: it is the key
-# exchange of the connection NGINX is on. The policy names come from
-# Terraform so the page can show them.
-#
-# The target groups hold this one instance, so a request that lands in the
-# other Availability Zone has to cross zones; nlb.tf turns that on for the
-# NLB (an ALB always does it).
+# One Ubuntu 26.04 instance running NGINX on plain HTTP in a private subnet
+# with no public IP. It serves one page that says the visitor came in over
+# HTTPS through the ALB, and a /health path for the target group.
 # ==============================================================================
 
 data "aws_ssm_parameter" "ubuntu_26_04" {
@@ -83,15 +62,12 @@ resource "aws_instance" "backend" {
   # instance.
   user_data_replace_on_change = true
 
-  # Gzipped: the script carries the whole demo page, which takes it past
-  # EC2's 16 KB user data limit. cloud-init unpacks it.
-  user_data_base64 = base64gzip(templatefile("${path.module}/scripts/backend.sh.tpl", {
-    classic_policy = var.classic_policy
-    pq_policy      = var.pq_policy
-  }))
+  user_data = templatefile("${path.module}/scripts/backend.sh.tpl", {
+    fqdn = local.fqdn
+  })
 
   tags = {
-    Name = "pq-tls-backend"
+    Name = "alb-acm-backend"
   }
 
   # User data needs the NAT route for apt as soon as the instance boots.
