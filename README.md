@@ -13,8 +13,9 @@ so you can see each piece:
 * **`./apply.sh`** builds the whole lab in one Terraform apply, with
   nothing to wait for. The ALB serves HTTPS on `:443` with a
   **self-signed** certificate, `:80` redirects to HTTPS, and an NGINX
-  backend sits in a private subnet. The real certificate is requested from
-  ACM and left in **Pending validation**. No DNS records are created.
+  backend in a private subnet answers the ALB over HTTPS with its own
+  long-lived self-signed certificate. The real certificate is requested
+  from ACM and left in **Pending validation**. No DNS records are created.
 * **Step 1:** you point `alb-acm.<your zone>` at the ALB. The site loads,
   but the browser says **Not secure**.
 * **Step 2:** you add ACM's validation CNAME to the zone. ACM finds it and
@@ -30,7 +31,7 @@ normally do it when the zone is in Route 53.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="architecture-dark.svg">
-  <img alt="You add two records to the Route 53 zone: alb-acm pointing at the ALB, and the ACM validation CNAME. ACM looks the CNAME up and issues the certificate, and you swap it onto the ALB HTTPS listener in place of the self-signed certificate it started with. A browser looks up the name in Route 53, connects to the ALB over HTTPS on 443 (port 80 redirects to HTTPS), and the ALB forwards plain HTTP to an NGINX backend in a private subnet that reaches out through a NAT gateway." src="architecture-light.svg">
+  <img alt="You add two records to the Route 53 zone: alb-acm pointing at the ALB, and the ACM validation CNAME. ACM looks the CNAME up and issues the certificate, and you swap it onto the ALB HTTPS listener in place of the self-signed certificate it started with. A browser looks up the name in Route 53, connects to the ALB over HTTPS on 443 (port 80 redirects to HTTPS), and the ALB forwards over HTTPS to an NGINX backend in a private subnet, which uses its own ten-year self-signed certificate and reaches out through a NAT gateway." src="architecture-light.svg">
 </picture>
 
 Regenerate the diagrams with `python make_diagram.py`.
@@ -86,6 +87,27 @@ authority it trusts vouches for the certificate. Terraform generates it
 with its `tls` provider and imports it into ACM. A listener only takes
 certificates from ACM or IAM, so the ACM list shows it as **Imported**,
 next to the requested one, which is **Amazon issued**.
+
+### Two TLS hops, two kinds of certificate
+
+TLS ends at the ALB, and the ALB opens a second TLS connection to the
+backend:
+
+| Hop | Certificate | Who checks it |
+|---|---|---|
+| browser → ALB | the ACM certificate (self-signed until step 3) | **the browser**, against the certificate authorities it trusts |
+| ALB → backend | the backend's own **self-signed certificate, valid for ten years**, made at boot | **nobody**: the ALB encrypts to its targets but does not validate their certificates |
+
+That is why the same kind of certificate is wrong on the front and fine on
+the back. The front certificate has to come from a CA that browsers trust,
+and ACM gives you one for free that renews itself. The back certificate
+only has to encrypt the hop inside the VPC, so a long-lived self-signed one
+means nothing to buy, trust or renew. An ACM public certificate couldn't go
+on the instance anyway: ACM never hands out its private key.
+
+The demo page shows both hops: how you reached the ALB
+(`X-Forwarded-Proto`, which the ALB adds) and how the ALB reached the
+server (NGINX's own `$ssl_protocol`).
 
 ## The manual steps
 
@@ -340,8 +362,9 @@ NOTE: certificate from ACM, which renews it through the same CNAME.
 | 3 | ACM status | the certificate is `ISSUED` | 2 |
 | 4 | Listener cert | `:443` uses the ACM certificate, not the self-signed one | 3 |
 | 5 | HTTPS | `https://alb-acm.<zone>/` returns the backend page with the certificate checked, as a browser would (`curl` without `-k`) | 3 |
-| 6 | Certificate issuer | the ALB presents a certificate for the lab name, issued by Amazon | 3 |
-| 7 | HTTP redirect | `http://` answers `301` to `https://` | – |
+| 6 | Backend hop | the page says the ALB reached the backend over TLS 1.2 or 1.3 | – |
+| 7 | Certificate issuer | the ALB presents a certificate for the lab name, issued by Amazon | 3 |
+| 8 | HTTP redirect | `http://` answers `301` to `https://` | – |
 
 Run it at any point. Each failure names the step it is waiting for, and
 the instructions for every step still open follow the results, with this
@@ -373,7 +396,7 @@ ERROR: 6 check(s) failed.
 (then the instructions for every step still open, as above)
 ```
 
-The DNS checks ask the zone's own name server, and checks 5–7 connect to
+The DNS checks ask the zone's own name server, and checks 5–8 connect to
 the ALB's own AWS name while sending the lab name for SNI, `Host` and the
 certificate check. That way a local DNS cache can't fail them.
 
@@ -421,7 +444,7 @@ them. Route 53 charges $0.50 a month for the hosted zone you already have.
 | `01-alb/backend.tf` | Backend role (SSM only) and the private Ubuntu 26.04 instance |
 | `01-alb/alb.tf` | ALB, target group, `:443` listener (self-signed, `ignore_changes` on its certificate), `:80` redirect, alias record with `auto_validate` |
 | `01-alb/outputs.tf` | Certificate ARNs, the validation record, the ALB's DNS name, the listener |
-| `01-alb/scripts/backend.sh.tpl` | NGINX on port 80 and the demo page |
+| `01-alb/scripts/backend.sh.tpl` | The backend's ten-year self-signed certificate, NGINX on 443, and the demo page |
 | `check_env.sh` | Tools, AWS login, zone delegation |
 | `apply.sh` / `validate.sh` / `destroy.sh` | Lab lifecycle |
 | `steps.sh` | Prints the manual steps with this lab's values; `./steps.sh 2 3` prints only those |

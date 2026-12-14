@@ -20,7 +20,7 @@ Manual steps (steps.sh prints them with real values):
   2  Route 53: validation CNAME                             → ACM Issued
   3  EC2 console: HTTPS:443 → Edit listener → From ACM → the requested cert (match the ID)
 
-Browser ──> alb-acm.<zone> ──> ALB :443 (TLS13-1-2-2021-06) ──HTTP :80──> NGINX (private subnet) ──> NAT (apt, SSM)
+Browser ──> alb-acm.<zone> ──> ALB :443 (TLS13-1-2-2021-06) ──HTTPS :443──> NGINX (private subnet, 10-year self-signed cert, not validated by the ALB) ──> NAT (apt, SSM)
 ```
 
 ## Layout
@@ -35,10 +35,11 @@ aws-alb-acm/
 │   ├── backend.tf     # SSM-only role, Ubuntu 26.04 NGINX instance
 │   ├── alb.tf         # ALB, TG, :443 (self-signed, ignore_changes), :80 redirect, auto-only alias
 │   ├── outputs.tf
-│   └── scripts/backend.sh.tpl   # NGINX :80, page shows X-Forwarded-Proto via sub_filter
+│   └── scripts/backend.sh.tpl   # openssl 10-year self-signed cert, NGINX :443; page shows
+│                                # X-Forwarded-Proto and $ssl_protocol via sub_filter
 ├── apply.sh           # terraform apply → TG healthy → ALB URL + ./steps.sh (auto: → validate.sh)
 ├── steps.sh           # prints manual steps 1-3 (or the ones passed as args) with real values
-├── validate.sh        # 7 checks; prints ALB URL; on failure runs ./steps.sh for open steps
+├── validate.sh        # 8 checks; prints ALB URL; on failure runs ./steps.sh for open steps
 ├── destroy.sh         # terraform destroy → CLI delete of the alb-acm record and validation CNAME
 ├── check_env.sh       # tools, AWS login, zone delegation
 └── make_diagram.py    # architecture-{light,dark}.svg
@@ -53,8 +54,9 @@ aws-alb-acm/
 | 3 | ACM status ISSUED | 2 |
 | 4 | listener's default cert (`describe-listener-certificates`) is the requested cert, not the self-signed one | 3 |
 | 5 | `curl` without `-k` (via `--connect-to` the ALB) returns the backend page | 3 |
-| 6 | presented cert CN = fqdn, issuer `Amazon*` (issuer == subject → "self-signed") | 3 |
-| 7 | `http://` → 301 to `https://<fqdn>[:443]/` | – |
+| 6 | page's `backend_tls` cell (NGINX `$ssl_protocol`, read with `curl -k`) is TLSv1.2/1.3 | – |
+| 7 | presented cert CN = fqdn, issuer `Amazon*` (issuer == subject → "self-signed") | 3 |
+| 8 | `http://` → 301 to `https://<fqdn>[:443]/` | – |
 
 ## Gotchas
 
@@ -65,9 +67,10 @@ aws-alb-acm/
 - Both certs have the same domain name; in the console they differ by type (Imported vs Amazon issued) and ID. steps.sh prints the requested cert's ID.
 - DNS checks query the zone's own name server (`DelegationSet.NameServers[0]`), not the local resolver, which can cache NXDOMAIN for the SOA negative TTL.
 - `terraform output -raw` with no state exits 0 with empty stdout; scripts test for empty values instead of relying on `set -e`.
+- The target group is HTTPS:443; the ALB does not validate target certs, so the backend's openssl self-signed cert (10 years, CN alb-acm-backend) needs no trust setup. The page's two hops: X-Forwarded-Proto (front) and $ssl_protocol (back).
 - The ALB's redirect Location includes `:443` (`https://<fqdn>:443/`); validate.sh accepts both forms.
 - Pick one mode per deployment; destroy before switching AUTO_VALIDATE.
-- Manual path verified end to end 2026-12-14: steps 1-3 done in the consoles, validate.sh 7/7 (cert valid 198 days, intermediate Amazon RSA 2048 S19). The AUTO_VALIDATE path is still plan-only (32 resources).
+- Manual path verified end to end 2026-12-14 with the HTTP backend: steps 1-3 done in the consoles, validate.sh 7/7 (cert valid 198 days, intermediate Amazon RSA 2048 S19). The AUTO_VALIDATE path is still plan-only (32 resources).
 
 ## House rules
 

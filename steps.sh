@@ -19,8 +19,11 @@ cd "$(dirname "$0")"
 
 source ./lab.env
 
+# One terraform output call for all values: each call takes about three
+# seconds, which adds up on camera.
+outputs=$(terraform -chdir=01-alb output -json 2>/dev/null || echo '{}')
 out() {
-  terraform -chdir=01-alb output -raw "$1" 2>/dev/null || true
+  jq -r --arg k "$1" '.[$k].value // empty' <<<"${outputs}"
 }
 
 fqdn=$(out fqdn)
