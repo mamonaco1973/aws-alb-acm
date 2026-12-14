@@ -2,7 +2,7 @@
 # APPLICATION LOAD BALANCER
 # ==============================================================================
 #
-#   HTTPS:443  certificate, TLS ends here  ->  HTTP:80 backend
+#   HTTPS:443  certificate, TLS ends here  ->  HTTPS:443 backend
 #              (self-signed at first; you swap in the ACM certificate)
 #   HTTP:80    301 to https://, same host, path and query
 #
@@ -24,14 +24,22 @@ resource "aws_lb" "alb" {
   }
 }
 
+# ------------------------------------------------------------------------------
+# Target group: HTTPS to the backend
+# ------------------------------------------------------------------------------
+# The ALB opens a new TLS connection to the backend, which presents its own
+# long-lived self-signed certificate. The ALB encrypts to it but does not
+# validate it, so nothing has to be trusted or renewed on this hop.
+# ------------------------------------------------------------------------------
+
 resource "aws_lb_target_group" "web" {
   name     = "alb-acm-web"
-  port     = 80
-  protocol = "HTTP"
+  port     = 443
+  protocol = "HTTPS"
   vpc_id   = aws_vpc.lb_vpc.id
 
   health_check {
-    protocol            = "HTTP"
+    protocol            = "HTTPS"
     path                = "/health"
     matcher             = "200"
     interval            = 10
@@ -43,7 +51,7 @@ resource "aws_lb_target_group" "web" {
 resource "aws_lb_target_group_attachment" "web" {
   target_group_arn = aws_lb_target_group.web.arn
   target_id        = aws_instance.backend.id
-  port             = 80
+  port             = 443
 }
 
 # ------------------------------------------------------------------------------

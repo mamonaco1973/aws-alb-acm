@@ -12,16 +12,20 @@
 #   5  HTTPS               https://<fqdn>/ returns the backend
 #                          page, certificate checked by curl
 #                          (no -k)
-#   6  Certificate issuer  the ALB presents an Amazon-issued
+#   6  Backend hop         the ALB reached the backend over TLS
+#                          (the backend's own self-signed
+#                          certificate, which the ALB does not
+#                          validate)
+#   7  Certificate issuer  the ALB presents an Amazon-issued
 #                          certificate for <fqdn>
-#   7  HTTP redirect       http://<fqdn>/ answers 301 to https://
+#   8  HTTP redirect       http://<fqdn>/ answers 301 to https://
 #
 # Run it after the manual steps; a failure names the step to look at, and
 # the instructions for every step still open are printed at the end.
 #
 # DNS checks ask the zone's own name server, not the local resolver, which
 # may still hold a cached "no such name" from before a record existed.
-# Checks 5-7 connect to the ALB's AWS name while using <fqdn> for SNI,
+# Checks 5-8 connect to the ALB's AWS name while using <fqdn> for SNI,
 # Host and the certificate check, for the same reason.
 # ==============================================================================
 
@@ -211,7 +215,29 @@ fi
 result 5 "HTTPS" "${detail}" "${ok}"
 
 # ------------------------------------------------------------------------------
-# 6 Certificate issuer and name
+# 6 Backend hop
+# ------------------------------------------------------------------------------
+# The page reports NGINX's $ssl_protocol for the connection the ALB made to
+# it. -k here only skips checking the ALB's certificate, so this check
+# works before step 3 as well; the hop it reads is the second one.
+# ------------------------------------------------------------------------------
+
+ok=no
+hop=$(curl -sk --max-time 15 --connect-to "${fqdn}:443:${alb_dns}:443" \
+  "https://${fqdn}/" 2>/dev/null \
+  | sed -n 's/.*<td id="backend_tls">\([^<]*\)<.*/\1/p' | head -n 1 || true)
+if [[ "${hop}" == TLSv1.[23] ]]; then
+  detail="${hop}, self-signed backend certificate"
+  ok=yes
+elif [[ -z "${hop}" ]]; then
+  detail="no page"
+else
+  detail="not TLS (${hop})"
+fi
+result 6 "Backend hop" "${detail}" "${ok}"
+
+# ------------------------------------------------------------------------------
+# 7 Certificate issuer and name
 # ------------------------------------------------------------------------------
 
 ok=no
@@ -232,10 +258,10 @@ if [[ -n "${pem}" ]]; then
 else
   detail="no certificate"
 fi
-result 6 "Certificate issuer" "${detail}" "${ok}"
+result 7 "Certificate issuer" "${detail}" "${ok}"
 
 # ------------------------------------------------------------------------------
-# 7 HTTP redirect
+# 8 HTTP redirect
 # ------------------------------------------------------------------------------
 # The ALB keeps the port it was told to use, so the Location header may
 # read https://<fqdn>:443/; both forms go to the same place.
@@ -253,13 +279,13 @@ if [[ "${code}" == "301" && ( "${location}" == "https://${fqdn}/" \
 else
   detail="${code} -> ${location}"
 fi
-result 7 "HTTP redirect" "${detail}" "${ok}"
+result 8 "HTTP redirect" "${detail}" "${ok}"
 
 echo ""
 
 if [[ ${failed} -gt 0 ]]; then
   echo "ERROR: ${failed} check(s) failed."
-  # Checks 5 and 6 follow from the steps; if every step is done they
+  # Checks 5-8 follow from the steps or the build; if every step is done they
   # failed for another reason, and the table says which.
   if [[ ${#open_steps[@]} -gt 0 ]]; then
     ./steps.sh "${open_steps[@]}"

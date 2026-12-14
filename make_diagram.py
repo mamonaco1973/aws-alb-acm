@@ -7,7 +7,9 @@ is silently dropped. The README pairs them with <picture>, which GitHub does
 honour.
 
   architecture-{light,dark}.svg — the browser's path (Route 53, then the
-                                  ALB, then the private NGINX backend) and
+                                  ALB, then HTTPS to the private NGINX
+                                  backend on its own self-signed
+                                  certificate) and
                                   the manual steps in order: you add the
                                   two records, ACM looks up the validation
                                   CNAME and issues the certificate, and
@@ -78,9 +80,10 @@ def _esc(s):
 # ==============================================================================
 #
 # Two columns inside the AWS box: the DNS and certificate side on top, the
-# traffic path below it. Solid edges carry traffic (green HTTPS, amber the
-# redirect, navy plain HTTP inside the VPC); dashed edges are DNS and the
-# certificate. The circled numbers are the order of the manual steps:
+# traffic path below it. Solid edges carry traffic (green HTTPS from the
+# browser, amber the redirect, navy HTTPS from the ALB to the backend,
+# whose self-signed certificate the ALB does not validate); dashed edges
+# are DNS and the certificate. The circled numbers are the order of the manual steps:
 # ① the alb-acm record and ② the validation CNAME, both added by you;
 # ③ ACM finding the CNAME; ④ you putting the issued certificate on the
 # listener in place of the self-signed one it started with.
@@ -104,8 +107,8 @@ NODES = {
                 "PENDING_VALIDATION → ISSUED"),
     "alb":     (560, 330, 420, "green", "split", "ALB :443 · :80",
                 "self-signed → ACM cert · :80 → 301"),
-    "backend": (1140, 330, 440, "navy", "server", "NGINX :80",
-                "Ubuntu 26.04 · private subnet"),
+    "backend": (1140, 330, 440, "navy", "server", "NGINX :443",
+                "self-signed, 10 years · private subnet"),
     "nat":     (1140, 560, 440, "navy", "network", "NAT gateway",
                 "public subnet · outbound only"),
 }
@@ -141,7 +144,7 @@ EDGES = {
     "e_http":  (f"M{_r('browser')[2]},400 H{_r('alb')[0] - 5}", "amber",
                 ":80 → 301", 352, 390, "start", False),
     "e_back":  (f"M{_r('alb')[2]},378 H{_r('backend')[0] - 5}", "navy",
-                "HTTP :80", 1060, 368, "middle", False),
+                "HTTPS :443", 1060, 368, "middle", False),
     "e_nat":   (f"M1360,{_r('backend')[3]} V{_r('nat')[1] - 5}", "navy",
                 "apt + SSM", 1372, 500, "start", True),
 }
@@ -215,7 +218,7 @@ def _legend(t):
     x, y = 40, 560
     rows = [("green", False, "HTTPS (self-signed, then ACM)"),
             ("amber", False, "redirect to HTTPS"),
-            ("navy", False, "plain HTTP inside the VPC"),
+            ("navy", False, "HTTPS to the backend (not validated)"),
             ("muted", True, "DNS and the certificate")]
     out = []
     for i, (key, dashed, text) in enumerate(rows):
@@ -254,9 +257,10 @@ def build_architecture(t):
            f'swap it onto the ALB HTTPS listener in place of the '
            f'self-signed certificate it started with. A browser looks up '
            f'the name in Route 53, connects to the ALB over HTTPS on 443 '
-           f'(port 80 redirects to HTTPS), and the ALB forwards plain HTTP '
-           f'to an NGINX backend in a private subnet that reaches out '
-           f'through a NAT gateway.">', "<defs>"]
+           f'(port 80 redirects to HTTPS), and the ALB forwards over HTTPS '
+           f'to an NGINX backend in a private subnet, which uses its own '
+           f'ten-year self-signed certificate and reaches out through a '
+           f'NAT gateway.">', "<defs>"]
     # One marker per edge: a shared marker cannot carry per-edge colour.
     for eid, spec in EDGES.items():
         out.append(

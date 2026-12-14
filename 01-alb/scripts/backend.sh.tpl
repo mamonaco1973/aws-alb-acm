@@ -1,12 +1,23 @@
 #!/bin/bash
 # ==============================================================================
-# backend.sh.tpl — NGINX on plain HTTP behind the ALB
+# backend.sh.tpl — NGINX on HTTPS behind the ALB, long-lived self-signed
 #
 # Rendered by Terraform (templatefile) and run once by cloud-init. Serves
-# one page on port 80 plus /health for the target group. The ALB has
-# already ended TLS by the time a request gets here, so the page reports
-# how the visitor reached the ALB from X-Forwarded-Proto, the header the
-# ALB adds.
+# one page on port 443 plus /health for the target group.
+#
+# The request crosses two TLS connections:
+#
+#   browser -> ALB   the ALB's certificate (ACM), which browsers check
+#   ALB -> here      this server's own self-signed certificate
+#
+# The second one can be self-signed and long-lived because nobody checks
+# it: an ALB encrypts to its targets but does not validate their
+# certificates, and no browser ever sees this one. It still encrypts the
+# hop inside the VPC. An ACM public certificate could not go here anyway:
+# ACM never hands out its private key.
+#
+# The page shows both hops: X-Forwarded-Proto (added by the ALB) for the
+# first, and NGINX's own $ssl_protocol for the second.
 # ==============================================================================
 
 set -euo pipefail
@@ -15,7 +26,20 @@ exec > >(tee -a /var/log/alb-acm-bootstrap.log) 2>&1
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
-apt-get install -y nginx
+apt-get install -y nginx openssl
+
+# ------------------------------------------------------------------------------
+# The backend's own certificate: self-signed, ten years
+# ------------------------------------------------------------------------------
+# Ten years so that nothing ever has to renew it for the life of the
+# instance. The name in it does not matter: the ALB does not check it.
+# ------------------------------------------------------------------------------
+
+mkdir -p /etc/nginx/ssl
+openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+  -subj "/CN=alb-acm-backend/O=alb-acm lab (self-signed backend)" \
+  -keyout /etc/nginx/ssl/backend.key -out /etc/nginx/ssl/backend.crt
+chmod 600 /etc/nginx/ssl/backend.key
 
 # ------------------------------------------------------------------------------
 # Instance identity, for the page
@@ -36,7 +60,7 @@ az=$(imds placement/availability-zone)
 # ------------------------------------------------------------------------------
 # The page
 # ------------------------------------------------------------------------------
-# @PROTO@ is filled in per request by sub_filter below.
+# @PROTO@ and @BACKEND_TLS@ are filled in per request by sub_filter below.
 # ------------------------------------------------------------------------------
 
 cat > /var/www/html/index.html <<HTML
@@ -68,10 +92,12 @@ cat > /var/www/html/index.html <<HTML
   <p>Served over HTTPS by an Application Load Balancer. TLS ends at the
      ALB, so the certificate your browser checked is the ALB's: click the
      padlock (or the "Not secure" warning) to see who issued it.</p>
-  <div class="flow">Browser <b>&mdash;HTTPS&rarr;</b> ALB
-     &mdash;HTTP inside the VPC&rarr; this server</div>
+  <div class="flow">Browser <b>&mdash;HTTPS (ALB certificate)&rarr;</b> ALB
+     <b>&mdash;HTTPS (self-signed)&rarr;</b> this server</div>
   <table>
     <tr><td>You reached the ALB over</td><td id="proto">@PROTO@</td></tr>
+    <tr><td>The ALB reached this server over</td>
+        <td id="backend_tls">@BACKEND_TLS@</td></tr>
     <tr><td>Backend instance</td><td>$${instance_id}</td></tr>
     <tr><td>Private IP</td><td>$${private_ip}</td></tr>
     <tr><td>Availability Zone</td><td>$${az}</td></tr>
@@ -83,7 +109,11 @@ HTML
 
 cat > /etc/nginx/sites-available/default <<'NGINX'
 server {
-    listen 80 default_server;
+    listen 443 ssl default_server;
+    ssl_certificate     /etc/nginx/ssl/backend.crt;
+    ssl_certificate_key /etc/nginx/ssl/backend.key;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+
     root /var/www/html;
     index index.html;
 
@@ -95,6 +125,7 @@ server {
     location / {
         sub_filter_once on;
         sub_filter '@PROTO@' '$http_x_forwarded_proto';
+        sub_filter '@BACKEND_TLS@' '$ssl_protocol';
         try_files $uri $uri/ =404;
     }
 }

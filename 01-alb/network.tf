@@ -143,7 +143,7 @@ resource "aws_route_table_association" "private_b" {
 # ==============================================================================
 #
 #   ALB      80 (only to redirect) and 443 from allowed_cidr
-#   backend  80, only from the ALB's security group
+#   backend  443, only from the ALB's security group
 #
 # There is no SSH; administration goes through SSM Session Manager.
 # ==============================================================================
@@ -183,13 +183,13 @@ resource "aws_security_group" "alb" {
 
 resource "aws_security_group" "backend" {
   name        = "alb-acm-backend-sg"
-  description = "HTTP from the ALB only"
+  description = "HTTPS from the ALB only"
   vpc_id      = aws_vpc.lb_vpc.id
 
   ingress {
-    description     = "HTTP from the ALB"
-    from_port       = 80
-    to_port         = 80
+    description     = "HTTPS from the ALB"
+    from_port       = 443
+    to_port         = 443
     protocol        = "tcp"
     security_groups = [aws_security_group.alb.id]
   }

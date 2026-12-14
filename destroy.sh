@@ -125,9 +125,9 @@ if [[ -z "${rr_name}" ]]; then
 else
   record=$(find_record "${rr_name}" CNAME)
   if [[ -z "${record}" ]]; then
-    echo "NOTE: Validation record ${rr_name} is already gone."
+    echo "NOTE: Validation record ${rr_name%.} is already gone."
   else
-    echo "NOTE: Deleting validation record ${rr_name}."
+    echo "NOTE: Deleting validation record ${rr_name%.}."
     delete_record "${record}"
   fi
 fi

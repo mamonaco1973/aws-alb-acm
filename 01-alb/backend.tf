@@ -33,9 +33,10 @@ resource "aws_iam_instance_profile" "backend" {
 # BACKEND
 # ==============================================================================
 #
-# One Ubuntu 26.04 instance running NGINX on plain HTTP in a private subnet
-# with no public IP. It serves one page that says the visitor came in over
-# HTTPS through the ALB, and a /health path for the target group.
+# One Ubuntu 26.04 instance running NGINX on HTTPS in a private subnet with
+# no public IP, using a ten-year self-signed certificate it makes at boot
+# (see scripts/backend.sh.tpl for why that is fine here). It serves one
+# page showing both TLS hops, and a /health path for the target group.
 # ==============================================================================
 
 data "aws_ssm_parameter" "ubuntu_26_04" {

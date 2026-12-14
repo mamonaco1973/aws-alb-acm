@@ -5,7 +5,7 @@
 #   ACM: a requested certificate, left PENDING_VALIDATION,
 #        and an imported self-signed one for day one         (cert.tf)
 #   VPC, public and private subnets, NAT gateway             (network.tf)
-#   one NGINX backend on plain HTTP, private subnet          (backend.tf)
+#   one NGINX backend on HTTPS, private subnet               (backend.tf)
 #   ALB, :443 (self-signed) and :80 (redirect) listeners     (alb.tf)
 #
 # Nothing waits. The apply ends with a working ALB that serves HTTPS with
@@ -18,8 +18,10 @@
 #
 # With auto_validate (AUTO_VALIDATE=1) Terraform does all three itself.
 #
-# TLS ends at the ALB. The hop from the ALB to the backend stays inside the
-# VPC as plain HTTP: the certificate is the topic, not that hop.
+# TLS ends at the ALB, which opens a second TLS connection to the backend.
+# The backend's certificate is self-signed and lasts ten years: the ALB
+# does not validate it and no browser sees it, so only the front
+# certificate has to come from a CA (ACM).
 # ==============================================================================
 
 terraform {
