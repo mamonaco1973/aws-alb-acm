@@ -75,14 +75,16 @@ cat > /var/www/html/index.html <<HTML
          justify-content: center; background: #0d1117; color: #e6edf3;
          font-family: -apple-system, "Segoe UI", Helvetica, Arial,
          sans-serif; }
-  main { max-width: 760px; padding: 48px; }
-  h1 { font-size: 44px; margin: 0 0 8px; }
+  /* Everything is sized in vw, so the page fills the window at any size
+     and the host name stays on one line (the page is shown on video). */
+  main { width: 92vw; padding: 3vw 0; }
+  h1 { font-size: max(24px, 4.4vw); margin: 0 0 1vw; white-space: nowrap; }
   .lock { color: #3fb950; }
-  p { font-size: 20px; color: #8b949e; line-height: 1.5; }
-  .flow { font-size: 22px; margin: 32px 0; color: #e6edf3; }
+  p { font-size: max(15px, 1.6vw); color: #8b949e; line-height: 1.5; }
+  .flow { font-size: max(16px, 1.9vw); margin: 2vw 0; color: #e6edf3; }
   .flow b { color: #3fb950; }
-  table { border-collapse: collapse; font-size: 18px; }
-  td { padding: 6px 24px 6px 0; }
+  table { border-collapse: collapse; font-size: max(15px, 1.5vw); }
+  td { padding: 6px 32px 6px 0; }
   td:first-child { color: #8b949e; }
 </style>
 </head>
