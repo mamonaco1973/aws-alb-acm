@@ -1,38 +1,36 @@
 # HTTPS on an AWS Load Balancer — Free ACM Certificate and DNS Validation
 
 AWS Certificate Manager (ACM) gives you **public TLS certificates for free**,
-and an **Application Load Balancer** can use them on an HTTPS listener with
-one setting. ACM also renews them on its own, so nothing expires at 2 a.m.
-The catch is the step in between. ACM won't issue a certificate until you
-prove you control the domain, and a new certificate sits in **Pending
-validation** until you do. That is where most people get stuck.
+and an **Application Load Balancer** can use them on an HTTPS listener. ACM
+also renews them on its own, so nothing expires at 2 a.m. The catch is the
+step in between. ACM won't issue a certificate until you prove you control
+the domain, and a new certificate sits in **Pending validation** until you
+do. That is where most people get stuck.
 
-This lab does that step **by hand**, so you can see what it is:
+This lab builds everything first and leaves that part to you, **by hand**,
+so you can see each piece:
 
-1. One `terraform apply` builds the whole lab: an ALB with a `:80` →
-   HTTPS redirect, an NGINX backend in a private subnet, the alias record
-   that points `alb-acm.<your zone>` at the ALB, and a request to ACM for a
-   certificate for that name. ACM answers with a **CNAME record** and
-   leaves the certificate in `PENDING_VALIDATION`.
-2. **You** add that CNAME to your DNS zone. `apply.sh` prints the exact
-   record. Meanwhile Terraform keeps going with everything else and holds
-   back only the `:443` listener, because an ALB won't take a certificate
-   that hasn't been issued.
-3. ACM finds the record and switches the certificate to `ISSUED`, and
-   Terraform creates the `:443` listener with it.
+1. `./apply.sh` builds the whole lab in one Terraform apply, with nothing
+   to wait for. The ALB serves HTTPS on `:443` with a **self-signed**
+   certificate, `:80` redirects to HTTPS, and an NGINX backend sits in a
+   private subnet. The real certificate is requested from ACM and left in
+   **Pending validation**. No DNS records are created.
+2. **You** point `alb-acm.<your zone>` at the ALB. The site loads, but the
+   browser says **Not secure**.
+3. **You** add ACM's validation CNAME to the zone. ACM finds it and the
+   certificate becomes **Issued**.
+4. **You** swap the listener's certificate from the self-signed one to the
+   ACM one. Reload: **padlock**, issued by Amazon.
+5. `./validate.sh` checks all of it end to end.
 
-The hold-back is one resource, `aws_acm_certificate_validation`. It
-creates nothing in AWS: it only waits for `ISSUED`, and the listener takes
-its certificate ARN from it.
-
-`validate.sh` then proves that a browser gets a trusted, Amazon-issued
-certificate. Set `AUTO_VALIDATE=1` to see the hands-off version, where
-Terraform adds the record itself. That is how you would normally do it
-when the zone is in Route 53.
+`apply.sh` ends by printing steps 2–4 with your record names, values and
+certificate ID filled in. Set `AUTO_VALIDATE=1` to see the hands-off
+version, where Terraform does steps 2–4 itself. That is how you would
+normally do it when the zone is in Route 53.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="architecture-dark.svg">
-  <img alt="You add the ACM validation CNAME to the Route 53 zone. ACM looks it up and issues the certificate, which goes on the ALB HTTPS listener. A browser looks up the name in Route 53, connects to the ALB over HTTPS on 443 (port 80 redirects to HTTPS), and the ALB forwards plain HTTP to an NGINX backend in a private subnet that reaches out through a NAT gateway." src="architecture-light.svg">
+  <img alt="You add two records to the Route 53 zone: alb-acm pointing at the ALB, and the ACM validation CNAME. ACM looks the CNAME up and issues the certificate, and you swap it onto the ALB HTTPS listener in place of the self-signed certificate it started with. A browser looks up the name in Route 53, connects to the ALB over HTTPS on 443 (port 80 redirects to HTTPS), and the ALB forwards plain HTTP to an NGINX backend in a private subnet that reaches out through a NAT gateway." src="architecture-light.svg">
 </picture>
 
 Regenerate the diagrams with `python make_diagram.py`.
@@ -57,11 +55,10 @@ Regenerate the diagrams with `python make_diagram.py`.
   `PENDING_VALIDATION` to `ISSUED`.
 * **The same record keeps auto-renewal working. Leave it in place.** ACM
   certificates expire (VALIDITY), and ACM starts renewing them well before
-  that. It validates again through the **same** CNAME,
-  with no action from you, as long as the record is still there and the
-  certificate is in use. Delete the record and the renewal stalls. You
-  then get an email from AWS and, if no one acts, an expired certificate
-  on your load balancer.
+  that. It validates again through the **same** CNAME, with no action from
+  you, as long as the record is still there and the certificate is in use.
+  Delete the record and the renewal stalls. You then get an email from AWS
+  and, if no one acts, an expired certificate on your load balancer.
 * **The record goes wherever your domain's DNS is served.** That is not
   always AWS. If the domain's name servers are at GoDaddy, Cloudflare,
   Namecheap or your company's DNS, add the CNAME there. ACM doesn't care
@@ -78,71 +75,157 @@ Email validation also exists, but the email goes to addresses like
 `admin@` the domain, and it has to be repeated for every renewal. DNS
 validation is what AWS recommends.
 
-## The manual step
+### Why a self-signed certificate first?
 
-A few seconds into the apply, as soon as ACM has made the record,
-`apply.sh` prints it between Terraform's own lines:
+An HTTPS listener can't exist without a certificate, and it won't take one
+that is still pending. Starting on a self-signed certificate lets the whole
+lab, ALB included, build in one go with nothing waiting. It also gives the
+"before" picture: the browser connects and encrypts, but warns, because no
+authority it trusts vouches for the certificate. Terraform generates it
+with its `tls` provider and imports it into ACM. A listener only takes
+certificates from ACM or IAM, so the ACM list shows it as **Imported**,
+next to the requested one, which is **Amazon issued**.
+
+## The manual steps
+
+After `./apply.sh` finishes, it prints these steps with this lab's values
+filled in:
 
 ```
 ============================================================
-ACM certificate for alb-acm.example.com is PENDING_VALIDATION
+Lab built. Now the manual steps (README: The manual steps)
 ============================================================
 
-Add this record in the DNS for example.com:
+Step 1  Point alb-acm.mikes-cloud-solutions.com at the ALB
+        Route 53 > Hosted zones > mikes-cloud-solutions.com > Create record
+          Record name:  alb-acm
+          Record type:  CNAME
+          Value:        alb-acm-1627423636.us-east-1.elb.amazonaws.com
+        Open https://alb-acm.mikes-cloud-solutions.com/
+        The page loads, but the browser says "Not secure".
 
-  Name:   _3f2a9c...e1.alb-acm.example.com.
-  Type:   CNAME
-  Value:  _8b07d4...51.xxxxxxxxxx.acm-validations.aws.
-...
+Step 2  Validate the ACM certificate (now: Pending validation)
+        Create a second record in the same zone:
+          Record name:  _4e527f4af8e4b9ab985836ca59405fc1.alb-acm
+          Record type:  CNAME
+          Value:        _c39bbb0dba28ffc8d4a949552e1ae2ad.wzccmgtwzk.acm-validations.aws.
+        Certificate Manager: wait for Issued (a few minutes).
+
+Step 3  Put the ACM certificate on the HTTPS listener
+        EC2 > Load balancers > alb-acm > Listeners and rules
+        > HTTPS:443 > Edit listener > Default SSL/TLS certificate
+        > From ACM > alb-acm.mikes-cloud-solutions.com
+          certificate ID ca3486b6-6ad2-4ff5-9438-4a1430f06f2e
+        Save, then reload the page: padlock, issued by Amazon.
+
+Then run ./validate.sh
+============================================================
 ```
 
-Terraform carries on building, and then shows only the wait:
+The record names are printed the way the Route 53 console's **Record
+name** box wants them, without the zone, which the console adds itself.
+Many DNS hosts do the same, and pasting the full name gives you a doubled
+name such as `...alb-acm.example.com.example.com`.
 
-```
-aws_acm_certificate_validation.lab: Still creating... [04m10s elapsed]
-```
+To print the steps again, run `./apply.sh` again: on a built lab it
+changes nothing and goes straight to the steps.
 
-The same record is in the **ACM console**: Certificate Manager → the
-`alb-acm` certificate → **Domains**, with the CNAME name and value next to
-the status **Pending validation**.
+### Step 1: point the name at the ALB
 
-In the **Route 53 console**:
+**Route 53 console** → **Hosted zones** → your zone → **Create record**:
 
-1. **Hosted zones** → your zone → **Create record**.
-2. **Record name:** the part of the name *before* your zone, such as
-   `_3f2a9c...e1.alb-acm`. The console adds `.example.com` itself. Many
-   DNS hosts do the same, and pasting the full name there gives you a
-   doubled name such as `...alb-acm.example.com.example.com`.
-3. **Record type:** CNAME. **Value:** paste it as shown. TTL doesn't
-   matter much; the default is fine.
-4. **Create records.**
+| Field | Value |
+|---|---|
+| Record name | `alb-acm` |
+| Record type | `CNAME` |
+| Value | the ALB's DNS name from `apply.sh`, `alb-acm-<id>.us-east-1.elb.amazonaws.com` |
 
-Check the record yourself, asking one of your zone's own name servers:
+Then **Create records**. An alias record works just as well: switch on
+**Alias**, choose **Alias to Application and Classic Load Balancer**,
+region `us-east-1`, then the `alb-acm` load balancer, with record type `A`.
+
+Open `https://alb-acm.<your zone>/`. The page loads, but not cleanly:
+
+* Chrome and Edge stop at **Your connection is not private**
+  (`NET::ERR_CERT_AUTHORITY_INVALID`). **Advanced** → **Continue** shows
+  the page with **Not secure** in the address bar.
+* Click **Not secure** → **Certificate details**. The certificate is for
+  the right name, but it's issued by itself: `alb-acm lab (self-signed)`.
+
+The connection is encrypted either way. What's missing is a certificate
+authority the browser trusts to say this really is your site.
+
+A name that you looked up before the record existed can stay "not found"
+in your local DNS cache for a while. If the browser can't find the site,
+wait a minute or flush the cache.
+
+### Step 2: validate the ACM certificate
+
+**Certificate Manager console** → **List certificates**. Two certificates
+have the lab's name:
+
+| Type | Status | What it is |
+|---|---|---|
+| Imported | Issued | the self-signed certificate the ALB uses now |
+| Amazon issued | **Pending validation** | the real one |
+
+Open the **Amazon issued** certificate. Under **Domains** it shows the
+**CNAME name** and **CNAME value**, the same record `apply.sh` printed.
+Add it in Route 53, in the same zone as step 1:
+
+| Field | Value |
+|---|---|
+| Record name | the CNAME name without the zone, `_<random>.alb-acm` |
+| Record type | `CNAME` |
+| Value | the CNAME value, `_<random>.<random>.acm-validations.aws.` |
+
+Then **Create records**. Check it yourself with the `dig` command that
+`apply.sh` printed. It asks one of your zone's own name servers directly,
+so a stale local cache can't fool it:
 
 ```bash
-dig +short CNAME _3f2a9c...e1.alb-acm.example.com @ns-123.awsdns-45.com
+dig +short CNAME _<random>.alb-acm.example.com. @ns-123.awsdns-45.com
 ```
 
-`apply.sh` prints that exact command, with your record and name server
-filled in. It asks the zone's name server directly. Your local resolver may
-have looked the name up before the record existed and can keep that "no
-such name" answer for as long as the zone's SOA allows (a day by default in
-Route 53).
+Refresh the certificate page until the status is **Issued**, which usually
+takes a few minutes.
 
-Once ACM has found the record, the wait ends by itself:
+The certificate page also has a **Create records in Route 53** button that
+writes this record for you. The lab skips it so you can see what the record
+is; `AUTO_VALIDATE=1` does the same thing from Terraform.
 
+### Step 3: put the ACM certificate on the listener
+
+**EC2 console** → **Load Balancers** → `alb-acm` → **Listeners and rules**
+→ **HTTPS:443** → **Manage listener** → **Edit listener**. Under **Default
+SSL/TLS server certificate**:
+
+* **Certificate source:** From ACM
+* **Certificate:** the `alb-acm.<your zone>` certificate whose ID matches
+  the one `apply.sh` printed. Both certificates have the same name, and
+  the ID tells them apart.
+
+**Save changes**, then reload the page. The warning is gone. The padlock's
+certificate details now say it was issued by **Amazon** (an `Amazon RSA
+2048 M0x` intermediate) and chains to **Amazon Root CA 1**, which browsers
+trust.
+
+The same change from the CLI:
+
+```bash
+aws elbv2 modify-listener \
+  --listener-arn "$(terraform -chdir=01-alb output -raw https_listener_arn)" \
+  --certificates CertificateArn="$(terraform -chdir=01-alb output -raw certificate_arn)"
 ```
-aws_acm_certificate_validation.lab: Creation complete after 6m12s
-aws_lb_listener.https: Creating...
+
+Terraform won't undo this. The listener has `ignore_changes` on its
+certificate, so a later `./apply.sh` leaves your choice alone.
+
+### Then validate
+
+```bash
+./validate.sh
 ```
-
-Two shortcuts that the lab skips on purpose: the ACM console has a
-**Create records in Route 53** button on the certificate page, and
-`AUTO_VALIDATE=1 ./apply.sh` has Terraform write the record (see below).
-
-Terraform waits up to 60 minutes (the `timeouts` block in `cert.tf`). If
-that runs out, fix the record and run `./apply.sh` again: everything else
-is already built, so it goes straight back to the wait.
 
 ## The automatic way
 
@@ -150,14 +233,21 @@ is already built, so it goes straight back to the wait.
 AUTO_VALIDATE=1 ./apply.sh
 ```
 
-`01-alb` then does the usual Terraform pattern itself: an
-`aws_route53_record` for each of the certificate's
-`domain_validation_options`, and an `aws_acm_certificate_validation`
-resource is then given those records to wait for. Nothing is printed and
-nothing waits on you. The record is still there afterwards and still
-needed for renewals. The only difference is that Terraform owns it. Use one
-mode for the life of a deployment: switching back to manual makes
-Terraform delete the record it created.
+Terraform does steps 1–3 itself, the usual way in Terraform:
+
+* an alias `A` record for `alb-acm.<your zone>`
+* an `aws_route53_record` for each of the certificate's
+  `domain_validation_options`
+* an `aws_acm_certificate_validation` resource that waits until ACM
+  reports `ISSUED`, which the `:443` listener takes its certificate from
+
+That is the only path where anything waits. It is usually a few minutes,
+spent while the rest of the lab builds. `apply.sh` then runs `validate.sh`
+by itself. The validation record is still there afterwards and still
+needed for renewals; the only difference is that Terraform owns it.
+
+Use one mode for the life of a deployment. To switch, run `./destroy.sh`
+first.
 
 ## Prerequisites
 
@@ -184,23 +274,20 @@ cd aws-alb-acm
 ## Deploy
 
 ```bash
-./apply.sh                    # manual validation: you add the CNAME
-AUTO_VALIDATE=1 ./apply.sh    # Terraform adds the CNAME
+./apply.sh                    # then the manual steps
+AUTO_VALIDATE=1 ./apply.sh    # Terraform does the steps too
 ```
 
 `apply.sh`:
 1. `check_env.sh`: tools, AWS credentials, hosted zone and delegation.
-2. `terraform apply` in `01-alb/`: the ACM certificate request, the VPC
-   with public and private subnets and a NAT gateway, the backend, the ALB
-   with its target group and `:80` redirect, the `alb-acm` alias record,
-   and last the `:443` listener once the certificate is `ISSUED`. With
-   `AUTO_VALIDATE=1` it also adds the validation record.
-3. In manual mode, prints the validation record next to Terraform's
-   output as soon as ACM has made it.
-4. Waits for the ALB's health check to report the backend healthy. A
-   target group only runs health checks once a listener forwards to it,
-   and only `:443` does.
-5. `validate.sh`.
+2. `terraform apply` in `01-alb/`: the VPC with public and private subnets
+   and a NAT gateway, the backend, the self-signed certificate, the ALB
+   with its `:443` and `:80` listeners, and the ACM certificate request.
+   About 3 minutes, most of it the ALB (about 2½ minutes) and the NAT
+   gateway, which build in parallel. Nothing waits on the certificate.
+3. Waits for the ALB's health check to report the backend healthy, so the
+   page works as soon as the name points at the ALB.
+4. Prints the manual steps, or with `AUTO_VALIDATE=1` runs `validate.sh`.
 
 ## Validate
 
@@ -208,20 +295,51 @@ AUTO_VALIDATE=1 ./apply.sh    # Terraform adds the CNAME
 ./validate.sh
 ```
 
-VALIDATE_OUTPUT
+After all three steps:
 
-| # | Check | What it proves |
-|---|---|---|
-| 1 | ACM status | the certificate is `ISSUED` |
-| 2 | Validation CNAME | the zone's name server returns the value ACM expects (needed for renewals) |
-| 3 | HTTPS | `https://alb-acm.<zone>/` returns the backend page with the certificate checked, as a browser would (`curl` without `-k`) |
-| 4 | Certificate issuer | the ALB presents a certificate for the lab name, issued by Amazon |
-| 5 | HTTP redirect | `http://` answers `301` to `https://` |
+VALIDATE_AFTER
 
-Checks 3 to 5 connect to the ALB's own AWS name and send the lab name for
-SNI, `Host` and the certificate check. That way a fresh alias record that
-hasn't reached your resolver yet can't fail them. Open the site in a
-browser and click the padlock to see the same certificate.
+| # | Check | What it proves | Step |
+|---|---|---|---|
+| 1 | Site record | `alb-acm.<zone>` points at the ALB, as a CNAME or an alias | 1 |
+| 2 | Validation CNAME | the zone's name server returns the value ACM expects (needed for renewals) | 2 |
+| 3 | ACM status | the certificate is `ISSUED` | 2 |
+| 4 | Listener cert | `:443` uses the ACM certificate, not the self-signed one | 3 |
+| 5 | HTTPS | `https://alb-acm.<zone>/` returns the backend page with the certificate checked, as a browser would (`curl` without `-k`) | 3 |
+| 6 | Certificate issuer | the ALB presents a certificate for the lab name, issued by Amazon | 3 |
+| 7 | HTTP redirect | `http://` answers `301` to `https://` | – |
+
+Run it at any point; each failure names the step it is waiting for.
+Straight after `apply.sh`, before any manual step:
+
+```
+============================================================
+ALB + ACM DNS Validation Lab - Validation Output
+============================================================
+
+NOTE: Site:         https://alb-acm.mikes-cloud-solutions.com/
+NOTE: ALB:          alb-acm-1627423636.us-east-1.elb.amazonaws.com
+NOTE: Certificate:  ca3486b6-6ad2-4ff5-9438-4a1430f06f2e
+NOTE: Expires:      not issued yet
+NOTE: Renewal:      INELIGIBLE
+
+#  Check               Result                                             Status
+-- ------------------  -------------------------------------------------  ------
+1  Site record         no record yet (step 1)                             FAIL
+2  Validation CNAME    not found (step 2)                                 FAIL
+3  ACM status          PENDING_VALIDATION (step 2)                        FAIL
+4  Listener cert       still the self-signed certificate (step 3)         FAIL
+5  HTTPS               certificate not trusted (self-signed)              FAIL
+6  Certificate issuer  self-signed (step 3)                               FAIL
+7  HTTP redirect       301 to https://alb-acm...                          PASS
+
+ERROR: 6 check(s) failed. ./apply.sh prints the manual
+       steps again (it changes nothing on a built lab).
+```
+
+The DNS checks ask the zone's own name server, and checks 5–7 connect to
+the ALB's own AWS name while sending the lab name for SNI, `Host` and the
+certificate check. That way a local DNS cache can't fail them.
 
 ## Teardown
 
@@ -229,16 +347,17 @@ browser and click the padlock to see the same certificate.
 ./destroy.sh
 ```
 
-1. `terraform destroy`: the ALB, the backend, the VPC and the certificate
-   (and, after `AUTO_VALIDATE=1`, Terraform's validation record). The
-   `:443` listener goes before the certificate, because ACM won't delete a
-   certificate that a listener still uses.
-2. The validation record you added by hand, deleted with the AWS CLI. If it
-   is already gone, the script says so and carries on.
+1. `terraform destroy`: the ALB, the backend, the VPC and both
+   certificates (and, after `AUTO_VALIDATE=1`, Terraform's DNS records).
+   The `:443` listener goes before the requested certificate, because ACM
+   won't delete a certificate that a listener still uses.
+2. The two records you added by hand, deleted with the AWS CLI: the
+   `alb-acm` record (CNAME or alias, only if it points at a load balancer)
+   and the validation CNAME. A record that is already gone is skipped.
 
 The hosted zone and its other records are never touched. `destroy.sh` is
-safe to run again, and it also works after an `apply.sh` that stopped at
-the manual step.
+safe to run again, and it works at any point, before or after the manual
+steps.
 
 ## Cost
 
@@ -251,9 +370,9 @@ Per hour while the lab is up, in us-east-1:
   hour each)
 
 That is roughly **$0.10 an hour**, and the NAT gateway is the biggest single
-line. **The ACM public certificate is free**, and so are its renewals. You
-pay only for the load balancer that uses it. Route 53 charges $0.50 a month
-for the hosted zone you already have; alias queries to the ALB are free.
+line. **The ACM public certificate is free**, and so are its renewals and
+the imported self-signed one. You pay only for the load balancer that uses
+them. Route 53 charges $0.50 a month for the hosted zone you already have.
 
 ## Files
 
@@ -261,14 +380,14 @@ for the hosted zone you already have; alias queries to the ALB are free.
 |------|---------|
 | `lab.env` | `ZONE_NAME` and `HOST_NAME`, sourced by the scripts and passed to Terraform |
 | `01-alb/main.tf` | Providers and inputs, including `auto_validate` |
-| `01-alb/cert.tf` | The ACM certificate request, the wait for `ISSUED`, and the validation record with `auto_validate` |
+| `01-alb/cert.tf` | The self-signed certificate (imported into ACM), the ACM certificate request, and with `auto_validate` its validation record and wait |
 | `01-alb/network.tf` | VPC, public and private subnets, NAT gateway, ALB and backend security groups |
 | `01-alb/backend.tf` | Backend role (SSM only) and the private Ubuntu 26.04 instance |
-| `01-alb/alb.tf` | ALB, target group, `:443` listener (after `ISSUED`), `:80` redirect, alias record |
-| `01-alb/outputs.tf` | Certificate ARN, the validation record's name, type and value, ALB name |
+| `01-alb/alb.tf` | ALB, target group, `:443` listener (self-signed, `ignore_changes` on its certificate), `:80` redirect, alias record with `auto_validate` |
+| `01-alb/outputs.tf` | Certificate ARNs, the validation record, the ALB's DNS name, the listener |
 | `01-alb/scripts/backend.sh.tpl` | NGINX on port 80 and the demo page |
 | `check_env.sh` | Tools, AWS login, zone delegation |
-| `apply.sh` / `validate.sh` / `destroy.sh` | Lab lifecycle, including the manual step |
+| `apply.sh` / `validate.sh` / `destroy.sh` | Lab lifecycle; `apply.sh` prints the manual steps |
 | `make_diagram.py` | Regenerates `architecture-{light,dark}.svg` |
 
 ## Notes from building it

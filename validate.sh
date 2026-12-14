@@ -236,9 +236,12 @@ read -r code location < <(curl -sS -o /dev/null --max-time 15 \
   || echo "000 -")
 if [[ "${code}" == "301" && ( "${location}" == "https://${fqdn}/" \
       || "${location}" == "https://${fqdn}:443/" ) ]]; then
+  detail="301 to https://${fqdn%%.*}..."
   ok=yes
+else
+  detail="${code} -> ${location}"
 fi
-result 7 "HTTP redirect" "${code} -> ${location}" "${ok}"
+result 7 "HTTP redirect" "${detail}" "${ok}"
 
 echo ""
 

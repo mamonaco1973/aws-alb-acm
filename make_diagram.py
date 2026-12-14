@@ -7,11 +7,12 @@ is silently dropped. The README pairs them with <picture>, which GitHub does
 honour.
 
   architecture-{light,dark}.svg — the browser's path (Route 53, then the
-                                  ALB with the ACM certificate, then the
-                                  private NGINX backend) and the three
-                                  numbered steps of DNS validation: you
-                                  publish the CNAME, ACM looks it up, the
-                                  issued certificate goes on the listener.
+                                  ALB, then the private NGINX backend) and
+                                  the manual steps in order: you add the
+                                  two records, ACM looks up the validation
+                                  CNAME and issues the certificate, and
+                                  you swap it onto the listener in place
+                                  of the self-signed one.
 
 Run:  python make_diagram.py
 """
@@ -79,7 +80,10 @@ def _esc(s):
 # Two columns inside the AWS box: the DNS and certificate side on top, the
 # traffic path below it. Solid edges carry traffic (green HTTPS, amber the
 # redirect, navy plain HTTP inside the VPC); dashed edges are DNS and the
-# certificate. The circled numbers are the order of DNS validation.
+# certificate. The circled numbers are the order of the manual steps:
+# ① the alb-acm record and ② the validation CNAME, both added by you;
+# ③ ACM finding the CNAME; ④ you putting the issued certificate on the
+# listener in place of the self-signed one it started with.
 # ==============================================================================
 
 AW, AH = 1640, 760
@@ -91,15 +95,15 @@ AWS_BOX = (490, 30, 1110, 690)             # x, y, w, h
 # id: (x, y, width, colour key, icon, title, subtitle)
 NODES = {
     "admin":   (40, 70, 300, "purple", "user", "You",
-                "publish the CNAME by hand"),
+                "add two records, swap the cert"),
     "browser": (40, 330, 300, "purple", "globe", "Browser",
                 "https://alb-acm.<zone>"),
     "route53": (560, 70, 420, "navy", "signpost", "Route 53 zone",
-                "alias A · validation CNAME"),
+                "alb-acm CNAME · validation CNAME"),
     "acm":     (1140, 70, 440, "blue", "badge", "ACM certificate",
                 "PENDING_VALIDATION → ISSUED"),
     "alb":     (560, 330, 420, "green", "split", "ALB :443 · :80",
-                "ACM cert · :80 → 301 https"),
+                "self-signed → ACM cert · :80 → 301"),
     "backend": (1140, 330, 440, "navy", "server", "NGINX :80",
                 "Ubuntu 26.04 · private subnet"),
     "nat":     (1140, 560, 440, "navy", "network", "NAT gateway",
@@ -124,11 +128,11 @@ def _r(nid):
 EDGES = {
     # DNS validation, in order.
     "e_cname": (f"M{_r('admin')[2]},118 H{_r('route53')[0] - 5}", "purple",
-                "① add CNAME", 352, 108, "start", False),
+                "①② add records", 350, 108, "start", False),
     "e_check": (f"M{_r('acm')[0]},118 H{_r('route53')[2] + 5}", "blue",
-                "② looks up", 1060, 108, "middle", True),
+                "③ validates", 1060, 108, "middle", True),
     "e_cert":  (f"M1240,{_r('acm')[3]} V250 H900 V{_r('alb')[1] - 5}",
-                "blue", "③ ISSUED cert on :443", 1252, 240, "start", True),
+                "blue", "④ you swap it onto :443", 1252, 240, "start", True),
     # The visitor's path.
     "e_dns":   (f"M190,{_r('browser')[1]} V250 H660 V{_r('route53')[3] + 5}",
                 "navy", "DNS lookup", 202, 240, "start", True),
@@ -209,7 +213,7 @@ def _box(box, label, t):
 def _legend(t):
     """Render the key for edge colours and dashes, bottom left."""
     x, y = 40, 560
-    rows = [("green", False, "HTTPS, ACM certificate"),
+    rows = [("green", False, "HTTPS (self-signed, then ACM)"),
             ("amber", False, "redirect to HTTPS"),
             ("navy", False, "plain HTTP inside the VPC"),
             ("muted", True, "DNS and the certificate")]
@@ -244,13 +248,15 @@ def build_architecture(t):
     """
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{AW}" '
            f'height="{AH}" viewBox="0 0 {AW} {AH}" role="img" '
-           f'aria-label="You add the ACM validation CNAME to the Route 53 '
-           f'zone. ACM looks it up and issues the certificate, which goes '
-           f'on the ALB HTTPS listener. A browser looks up the name in '
-           f'Route 53, connects to the ALB over HTTPS on 443 (port 80 '
-           f'redirects to HTTPS), and the ALB forwards plain HTTP to an '
-           f'NGINX backend in a private subnet that reaches out through a '
-           f'NAT gateway.">', "<defs>"]
+           f'aria-label="You add two records to the Route 53 zone: '
+           f'alb-acm pointing at the ALB, and the ACM validation CNAME. '
+           f'ACM looks the CNAME up and issues the certificate, and you '
+           f'swap it onto the ALB HTTPS listener in place of the '
+           f'self-signed certificate it started with. A browser looks up '
+           f'the name in Route 53, connects to the ALB over HTTPS on 443 '
+           f'(port 80 redirects to HTTPS), and the ALB forwards plain HTTP '
+           f'to an NGINX backend in a private subnet that reaches out '
+           f'through a NAT gateway.">', "<defs>"]
     # One marker per edge: a shared marker cannot carry per-edge colour.
     for eid, spec in EDGES.items():
         out.append(
