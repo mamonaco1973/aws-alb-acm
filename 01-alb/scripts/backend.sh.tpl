@@ -71,7 +71,7 @@ cat > /var/www/html/index.html <<HTML
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>alb-acm backend</title>
 <style>
-  body { margin: 0; min-height: 100vh; display: flex; align-items: center;
+  body { margin: 0; min-height: 100vh; display: flex; align-items: flex-start;
          justify-content: center; background: #0d1117; color: #e6edf3;
          font-family: -apple-system, "Segoe UI", Helvetica, Arial,
          sans-serif; }
