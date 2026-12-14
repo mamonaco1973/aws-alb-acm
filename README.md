@@ -89,11 +89,11 @@ next to the requested one, which is **Amazon issued**.
 ## The manual steps
 
 After `./apply.sh` finishes, it prints these steps with this lab's values
-filled in:
+filled in (this is `./steps.sh`):
 
 ```
 ============================================================
-Lab built. Now the manual steps (README: The manual steps)
+Manual steps (README: The manual steps)
 ============================================================
 
 Step 1  Point alb-acm.mikes-cloud-solutions.com at the ALB
@@ -104,11 +104,13 @@ Step 1  Point alb-acm.mikes-cloud-solutions.com at the ALB
         Open https://alb-acm.mikes-cloud-solutions.com/
         The page loads, but the browser says "Not secure".
 
-Step 2  Validate the ACM certificate (now: Pending validation)
-        Create a second record in the same zone:
+Step 2  Validate the ACM certificate
+        Route 53 > Hosted zones > mikes-cloud-solutions.com > Create record
           Record name:  _4e527f4af8e4b9ab985836ca59405fc1.alb-acm
           Record type:  CNAME
           Value:        _c39bbb0dba28ffc8d4a949552e1ae2ad.wzccmgtwzk.acm-validations.aws.
+        Check it:
+          dig +short CNAME _4e527f4af8e4b9ab985836ca59405fc1.alb-acm.mikes-cloud-solutions.com. @ns-1840.awsdns-38.co.uk
         Certificate Manager: wait for Issued (a few minutes).
 
 Step 3  Put the ACM certificate on the HTTPS listener
@@ -127,8 +129,13 @@ name** box wants them, without the zone, which the console adds itself.
 Many DNS hosts do the same, and pasting the full name gives you a doubled
 name such as `...alb-acm.example.com.example.com`.
 
-To print the steps again, run `./apply.sh` again: on a built lab it
-changes nothing and goes straight to the steps.
+To print them again, run `./steps.sh`. `./validate.sh` also prints the
+steps that are still open, after its results.
+
+Before step 1, the ALB already answers at its own AWS name,
+`https://alb-acm-<id>.us-east-1.elb.amazonaws.com/` (`apply.sh` and
+`validate.sh` print the URL). Expect a warning there too: the certificate
+is self-signed, and it's for `alb-acm.<your zone>`, not the AWS name.
 
 ### Step 1: point the name at the ALB
 
@@ -287,7 +294,8 @@ AUTO_VALIDATE=1 ./apply.sh    # Terraform does the steps too
    gateway, which build in parallel. Nothing waits on the certificate.
 3. Waits for the ALB's health check to report the backend healthy, so the
    page works as soon as the name points at the ALB.
-4. Prints the manual steps, or with `AUTO_VALIDATE=1` runs `validate.sh`.
+4. Prints the ALB's URL and the manual steps (`steps.sh`), or with
+   `AUTO_VALIDATE=1` runs `validate.sh`.
 
 ## Validate
 
@@ -309,8 +317,9 @@ VALIDATE_AFTER
 | 6 | Certificate issuer | the ALB presents a certificate for the lab name, issued by Amazon | 3 |
 | 7 | HTTP redirect | `http://` answers `301` to `https://` | – |
 
-Run it at any point; each failure names the step it is waiting for.
-Straight after `apply.sh`, before any manual step:
+Run it at any point. Each failure names the step it is waiting for, and
+the instructions for every step still open follow the results, with this
+lab's values filled in. Straight after `apply.sh`, before any manual step:
 
 ```
 ============================================================
@@ -318,7 +327,7 @@ ALB + ACM DNS Validation Lab - Validation Output
 ============================================================
 
 NOTE: Site:         https://alb-acm.mikes-cloud-solutions.com/
-NOTE: ALB:          alb-acm-1627423636.us-east-1.elb.amazonaws.com
+NOTE: ALB:          https://alb-acm-1627423636.us-east-1.elb.amazonaws.com/
 NOTE: Certificate:  ca3486b6-6ad2-4ff5-9438-4a1430f06f2e
 NOTE: Expires:      not issued yet
 NOTE: Renewal:      INELIGIBLE
@@ -333,8 +342,9 @@ NOTE: Renewal:      INELIGIBLE
 6  Certificate issuer  self-signed (step 3)                               FAIL
 7  HTTP redirect       301 to https://alb-acm...                          PASS
 
-ERROR: 6 check(s) failed. ./apply.sh prints the manual
-       steps again (it changes nothing on a built lab).
+ERROR: 6 check(s) failed.
+
+(then the instructions for every step still open, as above)
 ```
 
 The DNS checks ask the zone's own name server, and checks 5–7 connect to
@@ -387,7 +397,8 @@ them. Route 53 charges $0.50 a month for the hosted zone you already have.
 | `01-alb/outputs.tf` | Certificate ARNs, the validation record, the ALB's DNS name, the listener |
 | `01-alb/scripts/backend.sh.tpl` | NGINX on port 80 and the demo page |
 | `check_env.sh` | Tools, AWS login, zone delegation |
-| `apply.sh` / `validate.sh` / `destroy.sh` | Lab lifecycle; `apply.sh` prints the manual steps |
+| `apply.sh` / `validate.sh` / `destroy.sh` | Lab lifecycle |
+| `steps.sh` | Prints the manual steps with this lab's values; `./steps.sh 2 3` prints only those |
 | `make_diagram.py` | Regenerates `architecture-{light,dark}.svg` |
 
 ## Notes from building it

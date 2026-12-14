@@ -16,7 +16,8 @@
 #                          certificate for <fqdn>
 #   7  HTTP redirect       http://<fqdn>/ answers 301 to https://
 #
-# Run it after the manual steps; a failure names the step to look at.
+# Run it after the manual steps; a failure names the step to look at, and
+# the instructions for every step still open are printed at the end.
 #
 # DNS checks ask the zone's own name server, not the local resolver, which
 # may still hold a cached "no such name" from before a record existed.
@@ -67,7 +68,7 @@ echo "ALB + ACM DNS Validation Lab - Validation Output"
 echo "============================================================"
 echo ""
 printf "NOTE: %-13s %s\n" "Site:" "https://${fqdn}/"
-printf "NOTE: %-13s %s\n" "ALB:" "${alb_dns}"
+printf "NOTE: %-13s %s\n" "ALB:" "https://${alb_dns}/"
 printf "NOTE: %-13s %s\n" "Certificate:" "${cert_arn##*/}"
 printf "NOTE: %-13s %s\n" "Expires:" \
   "$(jq -r '.NotAfter // "not issued yet"' <<<"${cert}")"
@@ -76,6 +77,12 @@ printf "NOTE: %-13s %s\n" "Renewal:" \
 echo ""
 
 failed=0
+# Manual steps still to do, printed with instructions at the end.
+open_steps=()
+
+need() {
+  [[ " ${open_steps[*]} " == *" $1 "* ]] || open_steps+=("$1")
+}
 
 result() {
   local num=$1 name=$2 detail=$3 ok=$4 status=PASS
@@ -124,6 +131,7 @@ else
   fi
 fi
 result 1 "Site record" "${detail}" "${ok}"
+[[ "${ok}" == "yes" ]] || need 1
 
 # ------------------------------------------------------------------------------
 # 2 Validation CNAME
@@ -140,6 +148,7 @@ else
   detail="wrong value ${got}"
 fi
 result 2 "Validation CNAME" "${detail}" "${ok}"
+[[ "${ok}" == "yes" ]] || need 2
 
 # ------------------------------------------------------------------------------
 # 3 ACM status
@@ -154,6 +163,7 @@ elif [[ "${status}" == "PENDING_VALIDATION" ]]; then
   detail="PENDING_VALIDATION (step 2)"
 fi
 result 3 "ACM status" "${detail}" "${ok}"
+[[ "${ok}" == "yes" ]] || need 2
 
 # ------------------------------------------------------------------------------
 # 4 Listener certificate
@@ -172,6 +182,7 @@ else
   detail="another certificate: ${in_use##*/}"
 fi
 result 4 "Listener cert" "${detail}" "${ok}"
+[[ "${ok}" == "yes" ]] || need 3
 
 # ------------------------------------------------------------------------------
 # 5 HTTPS with a trusted certificate
@@ -246,8 +257,12 @@ result 7 "HTTP redirect" "${detail}" "${ok}"
 echo ""
 
 if [[ ${failed} -gt 0 ]]; then
-  echo "ERROR: ${failed} check(s) failed. ./apply.sh prints the manual"
-  echo "       steps again (it changes nothing on a built lab)."
+  echo "ERROR: ${failed} check(s) failed."
+  # Checks 5 and 6 follow from the steps; if every step is done they
+  # failed for another reason, and the table says which.
+  if [[ ${#open_steps[@]} -gt 0 ]]; then
+    ./steps.sh "${open_steps[@]}"
+  fi
   exit 1
 fi
 echo "NOTE: All checks passed. https://${fqdn}/ is live with a"

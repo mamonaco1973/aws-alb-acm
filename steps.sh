@@ -1,0 +1,97 @@
+#!/bin/bash
+# ==============================================================================
+# steps.sh — print the manual steps with this lab's values filled in
+#
+#   ./steps.sh          all three steps (apply.sh runs this at the end)
+#   ./steps.sh 2 3      only those steps (validate.sh passes the ones
+#                       that are still open)
+#
+# Record names are printed relative to the zone, the way the Route 53
+# console's "Record name" box wants them: the console adds the zone
+# itself, and pasting the full name gives a doubled one.
+#
+# Read-only: it only reads Terraform outputs and the zone's name servers.
+# ==============================================================================
+
+set -euo pipefail
+
+cd "$(dirname "$0")"
+
+source ./lab.env
+
+out() {
+  terraform -chdir=01-alb output -raw "$1" 2>/dev/null || true
+}
+
+fqdn=$(out fqdn)
+cert_arn=$(out certificate_arn)
+alb_dns=$(out alb_dns_name)
+zone_id=$(out zone_id)
+rr_name=$(out validation_record_name)
+rr_value=$(out validation_record_value)
+
+if [[ -z "${cert_arn}" || -z "${alb_dns}" ]]; then
+  echo "ERROR: The lab is not deployed. Run ./apply.sh first."
+  exit 1
+fi
+
+ns=$(aws route53 get-hosted-zone --id "${zone_id}" \
+  --query "DelegationSet.NameServers[0]" --output text)
+
+site_label=${fqdn%."${ZONE_NAME}"}
+rr_label=${rr_name%.}
+rr_label=${rr_label%."${ZONE_NAME}"}
+
+steps=("$@")
+[[ ${#steps[@]} -eq 0 ]] && steps=(1 2 3)
+
+echo ""
+echo "============================================================"
+echo "Manual steps (README: The manual steps)"
+echo "============================================================"
+
+for step in "${steps[@]}"; do
+  case "${step}" in
+    1)
+      cat <<EOF
+
+Step 1  Point ${fqdn} at the ALB
+        Route 53 > Hosted zones > ${ZONE_NAME} > Create record
+          Record name:  ${site_label}
+          Record type:  CNAME
+          Value:        ${alb_dns}
+        Open https://${fqdn}/
+        The page loads, but the browser says "Not secure".
+EOF
+      ;;
+    2)
+      cat <<EOF
+
+Step 2  Validate the ACM certificate
+        Route 53 > Hosted zones > ${ZONE_NAME} > Create record
+          Record name:  ${rr_label}
+          Record type:  CNAME
+          Value:        ${rr_value}
+        Check it:
+          dig +short CNAME ${rr_name} @${ns}
+        Certificate Manager: wait for Issued (a few minutes).
+EOF
+      ;;
+    3)
+      cat <<EOF
+
+Step 3  Put the ACM certificate on the HTTPS listener
+        EC2 > Load balancers > alb-acm > Listeners and rules
+        > HTTPS:443 > Edit listener > Default SSL/TLS certificate
+        > From ACM > ${fqdn}
+          certificate ID ${cert_arn##*/}
+        Save, then reload the page: padlock, issued by Amazon.
+EOF
+      ;;
+  esac
+done
+
+echo ""
+echo "Then run ./validate.sh"
+echo "============================================================"
+echo ""

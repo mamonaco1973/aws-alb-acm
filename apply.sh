@@ -6,8 +6,8 @@
 # NAT gateway, the backend, the ALB with a self-signed certificate on :443
 # and a redirect on :80, and an ACM certificate request that stays in
 # PENDING_VALIDATION. The script waits for the backend to pass the health
-# check, then prints the three manual steps with this lab's values filled
-# in:
+# check, then prints the three manual steps (steps.sh) with this lab's
+# values filled in:
 #
 #   1  point <host>.<zone> at the ALB       -> browser says "Not secure"
 #   2  publish the validation CNAME         -> ACM issues the certificate
@@ -58,11 +58,7 @@ cd 01-alb
 terraform init
 terraform apply -auto-approve
 
-fqdn=$(terraform output -raw fqdn)
-cert_arn=$(terraform output -raw certificate_arn)
 alb_dns=$(terraform output -raw alb_dns_name)
-rr_name=$(terraform output -raw validation_record_name)
-rr_value=$(terraform output -raw validation_record_value)
 tg_arn=$(terraform output -raw target_group_arn)
 cd ..
 
@@ -92,44 +88,7 @@ fi
 # ==============================================================================
 # THE MANUAL STEPS
 # ==============================================================================
-#
-# Record names are printed relative to the zone, the way the Route 53
-# console's "Record name" box wants them: it adds the zone itself.
-# ==============================================================================
 
-site_label=${fqdn%."${ZONE_NAME}"}
-rr_label=${rr_name%.}
-rr_label=${rr_label%."${ZONE_NAME}"}
-
-cat <<EOF
-
-============================================================
-Lab built. Now the manual steps (README: The manual steps)
-============================================================
-
-Step 1  Point ${fqdn} at the ALB
-        Route 53 > Hosted zones > ${ZONE_NAME} > Create record
-          Record name:  ${site_label}
-          Record type:  CNAME
-          Value:        ${alb_dns}
-        Open https://${fqdn}/
-        The page loads, but the browser says "Not secure".
-
-Step 2  Validate the ACM certificate (now: Pending validation)
-        Create a second record in the same zone:
-          Record name:  ${rr_label}
-          Record type:  CNAME
-          Value:        ${rr_value}
-        Certificate Manager: wait for Issued (a few minutes).
-
-Step 3  Put the ACM certificate on the HTTPS listener
-        EC2 > Load balancers > alb-acm > Listeners and rules
-        > HTTPS:443 > Edit listener > Default SSL/TLS certificate
-        > From ACM > ${fqdn}
-          certificate ID ${cert_arn##*/}
-        Save, then reload the page: padlock, issued by Amazon.
-
-Then run ./validate.sh
-============================================================
-
-EOF
+echo "NOTE: Lab built. The ALB answers at https://${alb_dns}/"
+echo "NOTE: (self-signed: expect a certificate warning)."
+./steps.sh
