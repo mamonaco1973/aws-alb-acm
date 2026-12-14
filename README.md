@@ -123,7 +123,7 @@ Step 1  Point alb-acm.mikes-cloud-solutions.com at the ALB
         Route 53 > Hosted zones > mikes-cloud-solutions.com > Create record
           Record name:  alb-acm
           Record type:  CNAME
-          Value:        alb-acm-1627423636.us-east-1.elb.amazonaws.com
+          Value:        alb-acm-856271174.us-east-1.elb.amazonaws.com
         Open https://alb-acm.mikes-cloud-solutions.com/
         The page loads, but the browser says "Not secure".
 
@@ -140,7 +140,7 @@ Step 3  Put the ACM certificate on the HTTPS listener
         EC2 > Load balancers > alb-acm > Listeners and rules
         > select HTTPS:443 > Manage listener > Edit listener
         > Default SSL/TLS server certificate > From ACM > alb-acm.mikes-cloud-solutions.com
-          certificate ID ca3486b6-6ad2-4ff5-9438-4a1430f06f2e
+          certificate ID 6b8dce01-1ebe-42b5-9c8c-53ae163f8f7b
         Save, then reload the page: padlock, issued by Amazon.
 
 Then run ./validate.sh
@@ -328,32 +328,9 @@ AUTO_VALIDATE=1 ./apply.sh    # Terraform does the steps too
 ./validate.sh
 ```
 
-After all three steps:
-
-```
-============================================================
-ALB + ACM DNS Validation Lab - Validation Output
-============================================================
-
-NOTE: Site:         https://alb-acm.mikes-cloud-solutions.com/
-NOTE: ALB:          https://alb-acm-1405668205.us-east-1.elb.amazonaws.com/
-NOTE: Certificate:  02beda07-82e8-4adc-8627-bd224d373a24
-NOTE: Expires:      2027-06-30T13:46:28-04:00
-NOTE: Renewal:      ELIGIBLE
-
-#  Check               Result                                             Status
--- ------------------  -------------------------------------------------  ------
-1  Site record         CNAME -> ALB                                       PASS
-2  Validation CNAME    matches what ACM expects                           PASS
-3  ACM status          ISSUED                                             PASS
-4  Listener cert       ACM certificate 02beda07...                        PASS
-5  HTTPS               200, backend page, certificate trusted             PASS
-6  Certificate issuer  Amazon RSA 2048 S19                                PASS
-7  HTTP redirect       301 to https://alb-acm...                          PASS
-
-NOTE: All checks passed. https://alb-acm.mikes-cloud-solutions.com/ is live with a
-NOTE: certificate from ACM, which renews it through the same CNAME.
-```
+After all three steps, all eight checks pass and it ends with
+`NOTE: All checks passed.` (The full output will be added after the next
+run through the steps.)
 
 | # | Check | What it proves | Step |
 |---|---|---|---|
@@ -376,8 +353,8 @@ ALB + ACM DNS Validation Lab - Validation Output
 ============================================================
 
 NOTE: Site:         https://alb-acm.mikes-cloud-solutions.com/
-NOTE: ALB:          https://alb-acm-1627423636.us-east-1.elb.amazonaws.com/
-NOTE: Certificate:  ca3486b6-6ad2-4ff5-9438-4a1430f06f2e
+NOTE: ALB:          https://alb-acm-856271174.us-east-1.elb.amazonaws.com/
+NOTE: Certificate:  6b8dce01-1ebe-42b5-9c8c-53ae163f8f7b
 NOTE: Expires:      not issued yet
 NOTE: Renewal:      INELIGIBLE
 
@@ -388,8 +365,9 @@ NOTE: Renewal:      INELIGIBLE
 3  ACM status          PENDING_VALIDATION (step 2)                        FAIL
 4  Listener cert       still the self-signed certificate (step 3)         FAIL
 5  HTTPS               certificate not trusted (self-signed)              FAIL
-6  Certificate issuer  self-signed (step 3)                               FAIL
-7  HTTP redirect       301 to https://alb-acm...                          PASS
+6  Backend hop         TLSv1.3, self-signed backend certificate           PASS
+7  Certificate issuer  self-signed (step 3)                               FAIL
+8  HTTP redirect       301 to https://alb-acm...                          PASS
 
 ERROR: 6 check(s) failed.
 
