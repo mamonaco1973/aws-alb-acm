@@ -29,7 +29,7 @@ zone_id=$(terraform -chdir=01-alb output -raw zone_id 2>/dev/null || true)
 rr_name=$(terraform -chdir=01-alb output -raw validation_record_name 2>/dev/null || true)
 rr_value=$(terraform -chdir=01-alb output -raw validation_record_value 2>/dev/null || true)
 alb_dns=$(terraform -chdir=01-alb output -raw alb_dns_name 2>/dev/null || true)
-listener=$(terraform -chdir=02-https output -raw listener_arn 2>/dev/null || true)
+listener=$(terraform -chdir=01-alb output -raw https_listener_arn 2>/dev/null || true)
 
 # With no state, terraform output warns and still exits 0 with nothing on
 # stdout, so set -e cannot catch a phase that has not been built yet.
@@ -38,8 +38,8 @@ if [[ -z "${cert_arn}" || -z "${alb_dns}" ]]; then
   exit 1
 fi
 if [[ -z "${listener}" ]]; then
-  echo "ERROR: The :443 listener (02-https) is not deployed yet. ./apply.sh"
-  echo "       adds it once the certificate is ISSUED."
+  echo "ERROR: The :443 listener is not deployed yet. Terraform adds it"
+  echo "       once the certificate is ISSUED."
   exit 1
 fi
 

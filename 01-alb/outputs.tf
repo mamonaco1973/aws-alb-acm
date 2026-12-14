@@ -46,3 +46,7 @@ output "backend_instance_id" {
 output "target_group_arn" {
   value = aws_lb_target_group.web.arn
 }
+
+output "https_listener_arn" {
+  value = aws_lb_listener.https.arn
+}

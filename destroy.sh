@@ -2,10 +2,10 @@
 # ==============================================================================
 # destroy.sh — tear down the ALB + ACM DNS validation lab
 #
-# Order matters: the :443 listener first, because ACM refuses to delete a
-# certificate that a listener still uses; then the rest of the lab and the
-# certificate; then the validation record, if it was added by hand
-# (Terraform deletes the one it created with AUTO_VALIDATE=1).
+# Terraform removes the lab and the certificate (it deletes the :443
+# listener before the certificate, which ACM insists on), and the
+# validation record too if it made it (AUTO_VALIDATE=1). A record added by
+# hand is deleted afterwards with the CLI.
 #
 # The hand-made record has to go too. ACM gives the same validation CNAME
 # to every certificate this account requests for the same name, so a
@@ -28,26 +28,7 @@ export AWS_REGION="us-east-1"
 source ./lab.env
 
 # ==============================================================================
-# PHASE 2: THE HTTPS LISTENER
-# ==============================================================================
-#
-# Skipped when it was never built. Its certificate lookup only finds an
-# ISSUED certificate, so a destroy after a run that stopped at the manual
-# step would otherwise fail on that lookup.
-# ==============================================================================
-
-cd 02-https
-terraform init
-if [[ -n "$(terraform state list 2>/dev/null)" ]]; then
-  echo "NOTE: Removing the :443 listener."
-  terraform destroy -auto-approve
-else
-  echo "NOTE: 02-https has nothing deployed."
-fi
-cd ..
-
-# ==============================================================================
-# PHASE 1: THE LAB AND THE CERTIFICATE
+# THE LAB AND THE CERTIFICATE
 # ==============================================================================
 
 cd 01-alb

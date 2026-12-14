@@ -2,9 +2,9 @@
 # APPLICATION LOAD BALANCER
 # ==============================================================================
 #
-#   HTTP:80    301 to https://, same host, path and query
 #   HTTPS:443  ACM certificate, TLS ends here  ->  HTTP:80 backend
-#              (added by 02-https once the certificate is ISSUED)
+#              (created last, once the certificate is ISSUED)
+#   HTTP:80    301 to https://, same host, path and query
 #
 # The ALB presents the ACM certificate to browsers. ACM keeps the private
 # key: it never leaves AWS, and nothing here (or on the backend) ever sees
@@ -44,6 +44,28 @@ resource "aws_lb_target_group_attachment" "web" {
   target_group_arn = aws_lb_target_group.web.arn
   target_id        = aws_instance.backend.id
   port             = 80
+}
+
+# ------------------------------------------------------------------------------
+# HTTPS listener
+# ------------------------------------------------------------------------------
+# The certificate ARN comes from the validation resource, not from the
+# certificate itself: that is what makes Terraform wait for ISSUED before
+# creating this listener. TLS13-1-2-2021-06 is the policy AWS recommends
+# for new listeners: TLS 1.3 and 1.2 with modern ciphers only.
+# ------------------------------------------------------------------------------
+
+resource "aws_lb_listener" "https" {
+  load_balancer_arn = aws_lb.alb.arn
+  port              = 443
+  protocol          = "HTTPS"
+  ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06"
+  certificate_arn   = aws_acm_certificate_validation.lab.certificate_arn
+
+  default_action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.web.arn
+  }
 }
 
 # ------------------------------------------------------------------------------

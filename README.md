@@ -9,18 +9,21 @@ validation** until you do. That is where most people get stuck.
 
 This lab does that step **by hand**, so you can see what it is:
 
-1. Terraform builds the whole lab: an ALB with a `:80` → HTTPS redirect,
-   an NGINX backend in a private subnet, the alias record that points
-   `alb-acm.<your zone>` at the ALB, and a request to ACM for a
+1. One `terraform apply` builds the whole lab: an ALB with a `:80` →
+   HTTPS redirect, an NGINX backend in a private subnet, the alias record
+   that points `alb-acm.<your zone>` at the ALB, and a request to ACM for a
    certificate for that name. ACM answers with a **CNAME record** and
    leaves the certificate in `PENDING_VALIDATION`.
 2. **You** add that CNAME to your DNS zone. `apply.sh` prints the exact
-   record and waits. Check it with `dig` and watch ACM switch to `ISSUED`.
-3. Terraform puts the issued certificate on the ALB's `:443` listener.
+   record. Meanwhile Terraform keeps going with everything else and holds
+   back only the `:443` listener, because an ALB won't take a certificate
+   that hasn't been issued.
+3. ACM finds the record and switches the certificate to `ISSUED`, and
+   Terraform creates the `:443` listener with it.
 
-The manual step comes last on purpose. Only the HTTPS listener needs the
-certificate, and an ALB won't take one that is still pending, so
-everything else is already built while you work in the DNS console.
+The hold-back is one resource, `aws_acm_certificate_validation`. It
+creates nothing in AWS: it only waits for `ISSUED`, and the listener takes
+its certificate ARN from it.
 
 `validate.sh` then proves that a browser gets a trusted, Amazon-issued
 certificate. Set `AUTO_VALIDATE=1` to see the hands-off version, where
@@ -77,8 +80,8 @@ validation is what AWS recommends.
 
 ## The manual step
 
-When `apply.sh` reaches the certificate, it stops and prints something like
-this:
+A few seconds into the apply, as soon as ACM has made the record,
+`apply.sh` prints it between Terraform's own lines:
 
 ```
 ============================================================
@@ -90,11 +93,18 @@ Add this record in the DNS for example.com:
   Name:   _3f2a9c...e1.alb-acm.example.com.
   Type:   CNAME
   Value:  _8b07d4...51.xxxxxxxxxx.acm-validations.aws.
-
 ...
-NOTE: Waiting up to 60 minutes for ISSUED.
-NOTE: [  0m] DNS: record not found  ACM: PENDING_VALIDATION
 ```
+
+Terraform carries on building, and then shows only the wait:
+
+```
+aws_acm_certificate_validation.lab: Still creating... [04m10s elapsed]
+```
+
+The same record is in the **ACM console**: Certificate Manager → the
+`alb-acm` certificate → **Domains**, with the CNAME name and value next to
+the status **Pending validation**.
 
 In the **Route 53 console**:
 
@@ -117,22 +127,22 @@ dig +short CNAME _3f2a9c...e1.alb-acm.example.com @ns-123.awsdns-45.com
 filled in. It asks the zone's name server directly. Your local resolver may
 have looked the name up before the record existed and can keep that "no
 such name" answer for as long as the zone's SOA allows (a day by default in
-Route 53). The script prints one line each time something changes, then
-carries on by itself:
+Route 53).
+
+Once ACM has found the record, the wait ends by itself:
 
 ```
-NOTE: [  1m] DNS: record found      ACM: PENDING_VALIDATION
-NOTE: [  3m] DNS: record found      ACM: ISSUED
-NOTE: Certificate for alb-acm.example.com is ISSUED.
+aws_acm_certificate_validation.lab: Creation complete after 6m12s
+aws_lb_listener.https: Creating...
 ```
 
 Two shortcuts that the lab skips on purpose: the ACM console has a
 **Create records in Route 53** button on the certificate page, and
 `AUTO_VALIDATE=1 ./apply.sh` has Terraform write the record (see below).
 
-If nothing happens within `VALIDATION_TIMEOUT_MIN` minutes (60 by default),
-`apply.sh` exits with a message. Fix the record and run `./apply.sh` again:
-it carries on from where it stopped.
+Terraform waits up to 60 minutes (the `timeouts` block in `cert.tf`). If
+that runs out, fix the record and run `./apply.sh` again: everything else
+is already built, so it goes straight back to the wait.
 
 ## The automatic way
 
@@ -143,8 +153,8 @@ AUTO_VALIDATE=1 ./apply.sh
 `01-alb` then does the usual Terraform pattern itself: an
 `aws_route53_record` for each of the certificate's
 `domain_validation_options`, and an `aws_acm_certificate_validation`
-resource that waits until ACM reports `ISSUED`, while the rest of the
-lab builds. Nothing is printed and nothing waits on you. The record is still there afterwards and still
+resource is then given those records to wait for. Nothing is printed and
+nothing waits on you. The record is still there afterwards and still
 needed for renewals. The only difference is that Terraform owns it. Use one
 mode for the life of a deployment: switching back to manual makes
 Terraform delete the record it created.
@@ -182,23 +192,15 @@ AUTO_VALIDATE=1 ./apply.sh    # Terraform adds the CNAME
 1. `check_env.sh`: tools, AWS credentials, hosted zone and delegation.
 2. `terraform apply` in `01-alb/`: the ACM certificate request, the VPC
    with public and private subnets and a NAT gateway, the backend, the ALB
-   with its target group and `:80` redirect listener, and the `alb-acm`
-   alias record. With `AUTO_VALIDATE=1` it also adds the validation record
-   and waits for `ISSUED`.
-3. In manual mode, prints the validation record and polls the zone's name
-   server and `aws acm describe-certificate` until the certificate is
-   `ISSUED`.
-4. `terraform apply` in `02-https/`: the `:443` listener with the
-   certificate.
-5. Waits for the ALB's health check to report the backend healthy. A
-   target group only runs health checks once a listener uses it, so this
-   comes after the `:443` listener.
-6. `validate.sh`.
-
-`02-https` finds the certificate by name, and it only looks for `ISSUED`
-certificates. Run it while the certificate is still pending and it stops
-at once with "no certificate found". An HTTPS listener can't use a
-certificate that hasn't been issued.
+   with its target group and `:80` redirect, the `alb-acm` alias record,
+   and last the `:443` listener once the certificate is `ISSUED`. With
+   `AUTO_VALIDATE=1` it also adds the validation record.
+3. In manual mode, prints the validation record next to Terraform's
+   output as soon as ACM has made it.
+4. Waits for the ALB's health check to report the backend healthy. A
+   target group only runs health checks once a listener forwards to it,
+   and only `:443` does.
+5. `validate.sh`.
 
 ## Validate
 
@@ -227,11 +229,11 @@ browser and click the padlock to see the same certificate.
 ./destroy.sh
 ```
 
-1. `02-https`: the `:443` listener. It goes first, because ACM won't
-   delete a certificate that a listener still uses.
-2. `01-alb`: the ALB, the backend, the VPC and the certificate (and, after
-   `AUTO_VALIDATE=1`, Terraform's validation record).
-3. The validation record you added by hand, deleted with the AWS CLI. If it
+1. `terraform destroy`: the ALB, the backend, the VPC and the certificate
+   (and, after `AUTO_VALIDATE=1`, Terraform's validation record). The
+   `:443` listener goes before the certificate, because ACM won't delete a
+   certificate that a listener still uses.
+2. The validation record you added by hand, deleted with the AWS CLI. If it
    is already gone, the script says so and carries on.
 
 The hosted zone and its other records are never touched. `destroy.sh` is
@@ -259,13 +261,12 @@ for the hosted zone you already have; alias queries to the ALB are free.
 |------|---------|
 | `lab.env` | `ZONE_NAME` and `HOST_NAME`, sourced by the scripts and passed to Terraform |
 | `01-alb/main.tf` | Providers and inputs, including `auto_validate` |
-| `01-alb/cert.tf` | The ACM certificate request; the validation record and wait only with `auto_validate` |
+| `01-alb/cert.tf` | The ACM certificate request, the wait for `ISSUED`, and the validation record with `auto_validate` |
 | `01-alb/network.tf` | VPC, public and private subnets, NAT gateway, ALB and backend security groups |
 | `01-alb/backend.tf` | Backend role (SSM only) and the private Ubuntu 26.04 instance |
-| `01-alb/alb.tf` | ALB, target group, `:80` redirect, alias record |
+| `01-alb/alb.tf` | ALB, target group, `:443` listener (after `ISSUED`), `:80` redirect, alias record |
 | `01-alb/outputs.tf` | Certificate ARN, the validation record's name, type and value, ALB name |
 | `01-alb/scripts/backend.sh.tpl` | NGINX on port 80 and the demo page |
-| `02-https/main.tf` | The `:443` listener, with the `ISSUED` certificate looked up by name |
 | `check_env.sh` | Tools, AWS login, zone delegation |
 | `apply.sh` / `validate.sh` / `destroy.sh` | Lab lifecycle, including the manual step |
 | `make_diagram.py` | Regenerates `architecture-{light,dark}.svg` |

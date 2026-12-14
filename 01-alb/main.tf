@@ -1,19 +1,15 @@
 # ==============================================================================
-# PHASE 1: EVERYTHING BUT THE HTTPS LISTENER
+# THE WHOLE LAB, IN ONE APPLY
 # ==============================================================================
-#
-# One apply requests the ACM certificate and builds the whole lab around
-# it:
 #
 #   ACM certificate for <host>.<zone>, DNS validation   (cert.tf)
 #   VPC, public and private subnets, NAT gateway        (network.tf)
 #   one NGINX backend on plain HTTP, private subnet     (backend.tf)
-#   ALB, target group, :80 redirect, alias A record     (alb.tf)
+#   ALB, :443 and :80 listeners, alias A record         (alb.tf)
 #
-# The only piece left for 02-https is the :443 listener, because an ALB
-# will not take a certificate that is still PENDING_VALIDATION. So the
-# manual step (publishing the validation CNAME) comes after the whole
-# build, and the listener goes on once ACM has issued the certificate.
+# Everything builds at once except the :443 listener, which waits until
+# ACM has issued the certificate: that is the moment to publish the
+# validation CNAME by hand.
 #
 # TLS ends at the ALB. The hop from the ALB to the backend stays inside the
 # VPC as plain HTTP: the certificate is the topic, not that hop.
