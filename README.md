@@ -123,7 +123,7 @@ Step 1  Point alb-acm.mikes-cloud-solutions.com at the ALB
         Route 53 > Hosted zones > mikes-cloud-solutions.com > Create record
           Record name:  alb-acm
           Record type:  CNAME
-          Value:        alb-acm-856271174.us-east-1.elb.amazonaws.com
+          Value:        alb-acm-1848376269.us-east-1.elb.amazonaws.com
         Open https://alb-acm.mikes-cloud-solutions.com/
         The page loads, but the browser says "Not secure".
 
@@ -133,14 +133,14 @@ Step 2  Validate the ACM certificate
           Record type:  CNAME
           Value:        _c39bbb0dba28ffc8d4a949552e1ae2ad.wzccmgtwzk.acm-validations.aws.
         Check it:
-          dig +short CNAME _4e527f4af8e4b9ab985836ca59405fc1.alb-acm.mikes-cloud-solutions.com. @ns-1840.awsdns-38.co.uk
+          dig +short CNAME _4e527f4af8e4b9ab985836ca59405fc1.alb-acm.mikes-cloud-solutions.com. @ns-1241.awsdns-27.org
         Certificate Manager: wait for Issued (a few minutes).
 
 Step 3  Put the ACM certificate on the HTTPS listener
         EC2 > Load balancers > alb-acm > Listeners and rules
         > select HTTPS:443 > Manage listener > Edit listener
         > Default SSL/TLS server certificate > From ACM > alb-acm.mikes-cloud-solutions.com
-          certificate ID 6b8dce01-1ebe-42b5-9c8c-53ae163f8f7b
+          certificate ID 52159000-be9e-49ab-b5ce-361942b77c1a
         Save, then reload the page: padlock, issued by Amazon.
 
 Then run ./validate.sh
@@ -344,9 +344,9 @@ ALB + ACM DNS Validation Lab - Validation Output
 ============================================================
 
 NOTE: Site:         https://alb-acm.mikes-cloud-solutions.com/
-NOTE: ALB:          https://alb-acm-856271174.us-east-1.elb.amazonaws.com/
-NOTE: Certificate:  6b8dce01-1ebe-42b5-9c8c-53ae163f8f7b
-NOTE: Expires:      2027-06-30T14:25:20-04:00
+NOTE: ALB:          https://alb-acm-1848376269.us-east-1.elb.amazonaws.com/
+NOTE: Certificate:  52159000-be9e-49ab-b5ce-361942b77c1a
+NOTE: Expires:      2027-06-30T15:37:11-04:00
 NOTE: Renewal:      ELIGIBLE
 
 #  Check               Result                                             Status
@@ -354,10 +354,10 @@ NOTE: Renewal:      ELIGIBLE
 1  Site record         CNAME -> ALB                                       PASS
 2  Validation CNAME    matches what ACM expects                           PASS
 3  ACM status          ISSUED                                             PASS
-4  Listener cert       ACM certificate 6b8dce01...                        PASS
+4  Listener cert       ACM certificate 52159000...                        PASS
 5  HTTPS               200, backend page, certificate trusted             PASS
 6  Backend hop         TLSv1.3, self-signed backend certificate           PASS
-7  Certificate issuer  Amazon RSA 2048 S24                                PASS
+7  Certificate issuer  Amazon RSA 2048 S20                                PASS
 8  HTTP redirect       301 to https://alb-acm...                          PASS
 
 NOTE: All checks passed. https://alb-acm.mikes-cloud-solutions.com/ is live with a
@@ -385,8 +385,8 @@ ALB + ACM DNS Validation Lab - Validation Output
 ============================================================
 
 NOTE: Site:         https://alb-acm.mikes-cloud-solutions.com/
-NOTE: ALB:          https://alb-acm-856271174.us-east-1.elb.amazonaws.com/
-NOTE: Certificate:  6b8dce01-1ebe-42b5-9c8c-53ae163f8f7b
+NOTE: ALB:          https://alb-acm-1848376269.us-east-1.elb.amazonaws.com/
+NOTE: Certificate:  52159000-be9e-49ab-b5ce-361942b77c1a
 NOTE: Expires:      not issued yet
 NOTE: Renewal:      INELIGIBLE
 
@@ -489,7 +489,7 @@ $0.50 a month.
   for empty values instead.
 * **Validation took about 4½ minutes** from adding the CNAME to `ISSUED`.
 * **ACM rotates its intermediates.** Two certificates for the same name on
-  the same day came from `Amazon RSA 2048 S19` and `Amazon RSA 2048 S24`.
+  the same day came from `Amazon RSA 2048 S19`, `S24` and `S20`.
 * **Timings** in us-east-1: the apply is about 3 minutes of Terraform
   (ALB 2m22s, NAT gateway 1m34s, in parallel) and about 4¾ minutes for
   the whole of `apply.sh`, including the health check. `destroy.sh` takes
