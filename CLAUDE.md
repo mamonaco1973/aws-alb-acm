@@ -20,7 +20,7 @@ Manual steps (steps.sh prints them with real values):
   2  Route 53: validation CNAME                             → ACM Issued
   3  EC2 console: HTTPS:443 → Edit listener → From ACM → the requested cert (match the ID)
 
-Browser ──> alb-acm.<zone> ──> ALB :443 (TLS13-1-2-2021-06) ──HTTPS :443──> NGINX (private subnet, 10-year self-signed cert, not validated by the ALB) ──> NAT (apt, SSM)
+Browser ──> alb-acm.<zone> ──> ALB :443 (TLS13-1-2-Res-PQ-2025-09, hybrid ML-KEM) ──HTTPS :443──> NGINX (private subnet, 10-year self-signed cert, not validated by the ALB) ──> NAT (apt, SSM)
 ```
 
 ## Layout

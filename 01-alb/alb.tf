@@ -67,15 +67,18 @@ resource "aws_lb_target_group_attachment" "web" {
 # to delete a certificate that is in use, so destroy has to remove the
 # listener first.
 #
-# TLS13-1-2-2021-06 is the policy AWS recommends for new listeners: TLS 1.3
-# and 1.2 with modern ciphers only.
+# TLS13-1-2-Res-PQ-2025-09 is the post-quantum version of AWS's
+# recommended policy: TLS 1.3 and 1.2 with modern ciphers, plus hybrid
+# ML-KEM key exchange (X25519MLKEM768 and friends) for clients that offer
+# it, such as current Chrome, Edge and Firefox. Clients that don't still
+# connect with a classical exchange. It costs nothing extra.
 # ------------------------------------------------------------------------------
 
 resource "aws_lb_listener" "https" {
   load_balancer_arn = aws_lb.alb.arn
   port              = 443
   protocol          = "HTTPS"
-  ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06"
+  ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09"
   certificate_arn = (var.auto_validate
     ? aws_acm_certificate_validation.lab[0].certificate_arn
     : aws_acm_certificate.self_signed.arn

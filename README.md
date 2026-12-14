@@ -105,6 +105,13 @@ only has to encrypt the hop inside the VPC, so a long-lived self-signed one
 means nothing to buy, trust or renew. An ACM public certificate couldn't go
 on the instance anyway: ACM never hands out its private key.
 
+The browser-facing hop is also **post-quantum**. The `:443` listener uses
+`ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09`, AWS's recommended policy plus
+hybrid ML-KEM key exchange. Current Chrome, Edge and Firefox (and OpenSSL
+3.5) negotiate `X25519MLKEM768` with it; older clients still connect with
+classical X25519. The policy costs nothing extra, and it is independent of
+the certificate: the ACM certificate stays an ordinary RSA one.
+
 The demo page shows both hops: how you reached the ALB
 (`X-Forwarded-Proto`, which the ALB adds) and how the ALB reached the
 server (NGINX's own `$ssl_protocol`).
