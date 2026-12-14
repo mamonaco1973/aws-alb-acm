@@ -34,3 +34,15 @@ output "validation_record_value" {
 output "auto_validate" {
   value = var.auto_validate
 }
+
+output "alb_dns_name" {
+  value = aws_lb.alb.dns_name
+}
+
+output "backend_instance_id" {
+  value = aws_instance.backend.id
+}
+
+output "target_group_arn" {
+  value = aws_lb_target_group.web.arn
+}

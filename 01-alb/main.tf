@@ -1,13 +1,19 @@
 # ==============================================================================
-# PHASE 2: THE LOAD BALANCER
+# PHASE 1: EVERYTHING BUT THE HTTPS LISTENER
 # ==============================================================================
 #
-# Runs only after the certificate from 01-cert is ISSUED. Builds:
+# One apply requests the ACM certificate and builds the whole lab around
+# it:
 #
-#   ALB :443  HTTPS with the ACM certificate  ->  backend :80 (HTTP)
-#   ALB :80   redirect to https://
-#   an alias A record <host>.<zone> -> ALB
-#   one NGINX backend in a private subnet
+#   ACM certificate for <host>.<zone>, DNS validation   (cert.tf)
+#   VPC, public and private subnets, NAT gateway        (network.tf)
+#   one NGINX backend on plain HTTP, private subnet     (backend.tf)
+#   ALB, target group, :80 redirect, alias A record     (alb.tf)
+#
+# The only piece left for 02-https is the :443 listener, because an ALB
+# will not take a certificate that is still PENDING_VALIDATION. So the
+# manual step (publishing the validation CNAME) comes after the whole
+# build, and the listener goes on once ACM has issued the certificate.
 #
 # TLS ends at the ALB. The hop from the ALB to the backend stays inside the
 # VPC as plain HTTP: the certificate is the topic, not that hop.
@@ -39,6 +45,12 @@ variable "host_name" {
   type        = string
 }
 
+variable "auto_validate" {
+  description = "Let Terraform create the validation record (AUTO_VALIDATE=1)."
+  type        = bool
+  default     = false
+}
+
 variable "allowed_cidr" {
   description = "Who may reach the ALB. Narrow it to your own /32 if you like."
   type        = string
@@ -55,24 +67,9 @@ locals {
   fqdn = "${var.host_name}.${var.zone_name}"
 }
 
+# Looked up, never managed: destroy leaves the zone and its other records
+# alone.
 data "aws_route53_zone" "zone" {
   name         = var.zone_name
   private_zone = false
-}
-
-# ==============================================================================
-# THE CERTIFICATE FROM 01-cert
-# ==============================================================================
-#
-# Found by name and status rather than read from 01-cert's state. Asking
-# only for ISSUED certificates means this phase fails with a clear "no
-# certificate found" while validation is still pending, instead of an ALB
-# error later on: a listener will not take a certificate that is not
-# issued.
-# ==============================================================================
-
-data "aws_acm_certificate" "lab" {
-  domain      = local.fqdn
-  statuses    = ["ISSUED"]
-  most_recent = true
 }

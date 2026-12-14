@@ -23,22 +23,23 @@ cd "$(dirname "$0")"
 export AWS_DEFAULT_REGION="us-east-1"
 export AWS_REGION="us-east-1"
 
-fqdn=$(terraform -chdir=01-cert output -raw fqdn 2>/dev/null || true)
-cert_arn=$(terraform -chdir=01-cert output -raw certificate_arn 2>/dev/null || true)
-zone_id=$(terraform -chdir=01-cert output -raw zone_id 2>/dev/null || true)
-rr_name=$(terraform -chdir=01-cert output -raw validation_record_name 2>/dev/null || true)
-rr_value=$(terraform -chdir=01-cert output -raw validation_record_value 2>/dev/null || true)
-alb_dns=$(terraform -chdir=02-alb output -raw alb_dns_name 2>/dev/null || true)
+fqdn=$(terraform -chdir=01-alb output -raw fqdn 2>/dev/null || true)
+cert_arn=$(terraform -chdir=01-alb output -raw certificate_arn 2>/dev/null || true)
+zone_id=$(terraform -chdir=01-alb output -raw zone_id 2>/dev/null || true)
+rr_name=$(terraform -chdir=01-alb output -raw validation_record_name 2>/dev/null || true)
+rr_value=$(terraform -chdir=01-alb output -raw validation_record_value 2>/dev/null || true)
+alb_dns=$(terraform -chdir=01-alb output -raw alb_dns_name 2>/dev/null || true)
+listener=$(terraform -chdir=02-https output -raw listener_arn 2>/dev/null || true)
 
 # With no state, terraform output warns and still exits 0 with nothing on
 # stdout, so set -e cannot catch a phase that has not been built yet.
-if [[ -z "${cert_arn}" ]]; then
-  echo "ERROR: 01-cert is not deployed. Run ./apply.sh first."
+if [[ -z "${cert_arn}" || -z "${alb_dns}" ]]; then
+  echo "ERROR: 01-alb is not deployed. Run ./apply.sh first."
   exit 1
 fi
-if [[ -z "${alb_dns}" ]]; then
-  echo "ERROR: 02-alb is not deployed yet. ./apply.sh builds it once the"
-  echo "       certificate is ISSUED."
+if [[ -z "${listener}" ]]; then
+  echo "ERROR: The :443 listener (02-https) is not deployed yet. ./apply.sh"
+  echo "       adds it once the certificate is ISSUED."
   exit 1
 fi
 

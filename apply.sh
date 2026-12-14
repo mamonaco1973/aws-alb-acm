@@ -2,11 +2,15 @@
 # ==============================================================================
 # apply.sh — build the ALB + ACM DNS validation lab
 #
-# 01-cert  requests the ACM certificate for <host>.<zone>.
-#          (manual step) you publish the validation CNAME; this script
-#          prints it and waits for ACM to issue the certificate.
-# 02-alb   builds the VPC, the backend, the ALB with the certificate on
-#          :443, the :80 redirect and the alias record, then validates.
+# 01-alb    requests the ACM certificate and builds everything else: VPC,
+#           NAT gateway, backend, ALB, :80 redirect and alias record.
+# (manual)  you publish the validation CNAME; this script prints it and
+#           waits for ACM to issue the certificate.
+# 02-https  puts the issued certificate on the ALB's :443 listener, then
+#           the script waits for the health check and runs validate.sh.
+#
+# The manual step comes last because only the :443 listener needs the
+# certificate: an ALB will not take one that is still PENDING_VALIDATION.
 #
 # AUTO_VALIDATE=1 ./apply.sh lets Terraform publish the record instead, the
 # way you would normally do it when the zone is in Route 53.
@@ -40,17 +44,17 @@ fi
 ./check_env.sh
 
 # ==============================================================================
-# PHASE 1: REQUEST THE CERTIFICATE
+# PHASE 1: THE CERTIFICATE REQUEST AND THE WHOLE LAB AROUND IT
 # ==============================================================================
 
 if [[ "${TF_VAR_auto_validate}" == "true" ]]; then
-  echo "NOTE: Requesting the certificate (AUTO_VALIDATE=1: Terraform adds"
-  echo "      the validation record and waits for ISSUED)."
+  echo "NOTE: Building the lab (AUTO_VALIDATE=1: Terraform adds the"
+  echo "      validation record and waits for ISSUED)."
 else
-  echo "NOTE: Requesting the certificate (manual validation)."
+  echo "NOTE: Building the lab and requesting the certificate."
 fi
 
-cd 01-cert
+cd 01-alb
 terraform init
 terraform apply -auto-approve
 
@@ -60,6 +64,7 @@ zone_id=$(terraform output -raw zone_id)
 rr_name=$(terraform output -raw validation_record_name)
 rr_type=$(terraform output -raw validation_record_type)
 rr_value=$(terraform output -raw validation_record_value)
+tg_arn=$(terraform output -raw target_group_arn)
 cd ..
 
 cert_status() {
@@ -155,16 +160,14 @@ fi
 echo "NOTE: Certificate for ${fqdn} is ISSUED."
 
 # ==============================================================================
-# PHASE 2: THE LOAD BALANCER
+# PHASE 2: THE HTTPS LISTENER
 # ==============================================================================
 
-echo "NOTE: Building the VPC, the backend and the ALB."
+echo "NOTE: Adding the :443 listener with the issued certificate."
 
-cd 02-alb
+cd 02-https
 terraform init
 terraform apply -auto-approve
-
-tg_arn=$(terraform output -raw target_group_arn)
 cd ..
 
 # ==============================================================================
@@ -172,7 +175,9 @@ cd ..
 # ==============================================================================
 #
 # A healthy target proves NGINX finished its user data and that the ALB
-# can reach it. The waiter polls for up to 10 minutes.
+# can reach it. A target group only runs health checks once a listener
+# uses it, so this has to wait for 02-https. The waiter polls for up to 10
+# minutes.
 # ==============================================================================
 
 echo "NOTE: Waiting for the backend to pass the ALB health check."

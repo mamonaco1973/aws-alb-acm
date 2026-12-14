@@ -2,10 +2,10 @@
 # ==============================================================================
 # destroy.sh — tear down the ALB + ACM DNS validation lab
 #
-# Order matters: the ALB first, because ACM refuses to delete a certificate
-# that a listener still uses; then the certificate; then the validation
-# record, if it was added by hand (Terraform deletes the one it created
-# with AUTO_VALIDATE=1).
+# Order matters: the :443 listener first, because ACM refuses to delete a
+# certificate that a listener still uses; then the rest of the lab and the
+# certificate; then the validation record, if it was added by hand
+# (Terraform deletes the one it created with AUTO_VALIDATE=1).
 #
 # The hand-made record has to go too. ACM gives the same validation CNAME
 # to every certificate this account requests for the same name, so a
@@ -28,7 +28,7 @@ export AWS_REGION="us-east-1"
 source ./lab.env
 
 # ==============================================================================
-# PHASE 2: THE LOAD BALANCER
+# PHASE 2: THE HTTPS LISTENER
 # ==============================================================================
 #
 # Skipped when it was never built. Its certificate lookup only finds an
@@ -36,33 +36,33 @@ source ./lab.env
 # step would otherwise fail on that lookup.
 # ==============================================================================
 
-cd 02-alb
+cd 02-https
 terraform init
 if [[ -n "$(terraform state list 2>/dev/null)" ]]; then
-  echo "NOTE: Destroying the ALB, the backend and the VPC."
+  echo "NOTE: Removing the :443 listener."
   terraform destroy -auto-approve
 else
-  echo "NOTE: 02-alb has nothing deployed."
+  echo "NOTE: 02-https has nothing deployed."
 fi
 cd ..
 
 # ==============================================================================
-# PHASE 1: THE CERTIFICATE
+# PHASE 1: THE LAB AND THE CERTIFICATE
 # ==============================================================================
 
-cd 01-cert
+cd 01-alb
 terraform init
 
 rr_name=$(terraform output -raw validation_record_name 2>/dev/null || true)
 zone_id=$(terraform output -raw zone_id 2>/dev/null || true)
 
 if [[ -n "$(terraform state list 2>/dev/null)" ]]; then
-  echo "NOTE: Deleting the ACM certificate."
+  echo "NOTE: Destroying the ALB, the backend, the VPC and the certificate."
   # The variable only decides whether the record is Terraform's; the
   # state already knows, so any value works for a destroy.
   TF_VAR_auto_validate=false terraform destroy -auto-approve
 else
-  echo "NOTE: 01-cert has nothing deployed."
+  echo "NOTE: 01-alb has nothing deployed."
 fi
 cd ..
 
